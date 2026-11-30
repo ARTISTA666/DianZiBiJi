@@ -127,7 +127,7 @@ pub async fn evaluate_project_alerts_with_audit(
         blueprint_stagnant,
     ));
 
-    // ── 指标 4：进展偏差率 = 蓝图待实证知识点占比（无蓝图视为 0）──
+    // ── 指标 4：进展偏差率 = 未覆盖预期计划项占比（无计划项视为 0）──
     let deviation = if blueprint_nodes.is_empty() {
         0.0
     } else {
@@ -169,7 +169,7 @@ pub async fn evaluate_project_alerts_with_audit(
                 critical_of(&thresholds, &metric.metric)
             ),
             ALERT_METRIC_PROGRESS_DEVIATION => format!(
-                "蓝图待实证知识点占比 {:.0}%（阈值 warn {:.0}% / critical {:.0}%）",
+                "未覆盖预期计划项占比 {:.0}%（阈值 warn {:.0}% / critical {:.0}%）",
                 metric.value * 100.0,
                 warn_of(&thresholds, &metric.metric) * 100.0,
                 critical_of(&thresholds, &metric.metric) * 100.0

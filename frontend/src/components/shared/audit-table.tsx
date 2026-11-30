@@ -48,6 +48,10 @@ const detailKeyText: Record<string, string> = {
   chunk_count: "文档片段数",
   embedding_model: "向量模型",
   generation_model: "生成模型",
+  tool: "调用工具",
+  risk: "风险等级",
+  outcome: "执行结果",
+  authentication: "调用方式",
 };
 
 function friendlyValue(key: string, value: unknown): string {
@@ -179,11 +183,9 @@ export function AuditTable({ logs, usersById, showTechnicalCode = true }: AuditT
                     <TableCell />
                     <TableCell colSpan={6}>
                       <div className="space-y-3 rounded-md bg-muted/30 p-3 text-sm">
-                        <div>
-                          <p className="text-xs text-muted-foreground">这次操作</p>
-                          <p className="mt-1">{summarizeDetail(log.action, log.detail_json)}</p>
-                        </div>
-                        {detailEntries.length > 0 && (
+                        {detailEntries.length === 0 ? (
+                          <p>{summarizeDetail(log.action, log.detail_json)}</p>
+                        ) : (
                           <div className="grid gap-2 sm:grid-cols-2">
                             {detailEntries.map(([key, value]) => (
                               <div key={key} className="rounded border bg-background px-3 py-2">
@@ -194,7 +196,7 @@ export function AuditTable({ logs, usersById, showTechnicalCode = true }: AuditT
                           </div>
                         )}
                         <details>
-                          <summary className="cursor-pointer text-xs text-muted-foreground">查看原始记录（高级）</summary>
+                          <summary className="cursor-pointer text-xs text-muted-foreground">查看原始记录</summary>
                           <pre className="mt-2 max-h-64 overflow-auto rounded-md bg-background p-3 text-xs">
                             {JSON.stringify(log.detail_json, null, 2)}
                           </pre>

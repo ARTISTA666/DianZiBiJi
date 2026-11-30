@@ -22,47 +22,140 @@ const agentStatusText: Record<string, string> = {
 };
 
 function renderInline(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, index) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={index}>{part.slice(2, -2)}</strong>;
-    }
-    return <span key={index}>{part}</span>;
-  });
+  const cleaned = text.replace(/（另有\s*0\s*份资料正文当前不可用）/g, "");
+  return cleaned
+    .split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|\[(?:[NFRSG]\d+)\])/g)
+    .filter((part) => part.length > 0)
+    .map((part, index) => {
+      if (part.startsWith("**") && part.endsWith("**")) {
+        return <strong key={index}>{part.slice(2, -2)}</strong>;
+      }
+      if (part.startsWith("*") && part.endsWith("*")) {
+        return <em key={index} className="not-italic text-muted-foreground">{part.slice(1, -1)}</em>;
+      }
+      if (/^\[(?:[NFRSG]\d+)\]$/.test(part)) {
+        return (
+          <span
+            key={index}
+            className="mx-0.5 inline-flex items-center rounded border border-sky-200 bg-sky-50 px-1.5 py-0.2 font-mono text-[11px] font-medium text-sky-700"
+          >
+            {part}
+          </span>
+        );
+      }
+      return <span key={index}>{part}</span>;
+    });
+}
+
+function isTableRow(line: string): boolean {
+  return line.startsWith("|") && line.endsWith("|") && line.split("|").length >= 3;
+}
+
+function isTableSeparator(line: string): boolean {
+  if (!isTableRow(line)) return false;
+  return line
+    .slice(1, -1)
+    .split("|")
+    .every((cell) => /^:?-{2,}:?$/.test(cell.trim()));
+}
+
+function parseTableCells(line: string): string[] {
+  return line
+    .slice(1, -1)
+    .split("|")
+    .map((cell) => cell.trim());
 }
 
 function renderReportBody(body: string): ReactNode[] {
   const blocks: ReactNode[] = [];
   let bullets: string[] = [];
+  let tableRows: string[] = [];
+
   const flushBullets = () => {
     if (bullets.length === 0) return;
     blocks.push(
-      <ul key={`list-${blocks.length}`} className="list-disc space-y-1 pl-5">
+      <ul key={`list-${blocks.length}`} className="my-1.5 list-disc space-y-1 pl-5">
         {bullets.map((item, index) => <li key={index}>{renderInline(item)}</li>)}
       </ul>,
     );
     bullets = [];
   };
 
+  const flushTable = () => {
+    if (tableRows.length === 0) return;
+    const rows = tableRows.slice();
+    tableRows = [];
+    const hasHeader = rows.length >= 2 && isTableSeparator(rows[1]);
+    const headerCells = hasHeader ? parseTableCells(rows[0]) : [];
+    const dataLines = hasHeader ? rows.slice(2) : rows.filter((row) => !isTableSeparator(row));
+    blocks.push(
+      <div key={`table-${blocks.length}`} className="my-2.5 overflow-x-auto rounded-lg border border-border/80">
+        <table className="w-full border-collapse text-left text-xs">
+          {hasHeader && (
+            <thead className="bg-muted/50 text-foreground">
+              <tr>
+                {headerCells.map((cell, ci) => (
+                  <th key={ci} className="border-b border-border/80 px-3 py-2 font-semibold whitespace-nowrap">
+                    {renderInline(cell)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+          )}
+          <tbody>
+            {dataLines.map((rowLine, ri) => (
+              <tr key={ri} className={ri % 2 === 1 ? "bg-muted/20" : "bg-background"}>
+                {parseTableCells(rowLine).map((cell, ci) => (
+                  <td key={ci} className="border-b border-border/50 px-3 py-1.5 align-top">
+                    {renderInline(cell)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>,
+    );
+  };
+
   body.replace(/\r/g, "").split("\n").forEach((rawLine, index) => {
     const line = rawLine.trim();
     if (!line || line === "---") {
       flushBullets();
+      flushTable();
       return;
     }
+    if (/未作外推/.test(line)) {
+      return;
+    }
+    if (isTableRow(line)) {
+      flushBullets();
+      tableRows.push(line);
+      return;
+    }
+    flushTable();
     const bullet = line.match(/^[-*]\s+(.+)/);
     if (bullet) {
       bullets.push(bullet[1]);
       return;
     }
     flushBullets();
-    const heading = line.match(/^#{2,6}\s+(.+)/);
+    const heading = line.match(/^(#{1,6})\s+(.+)/);
     if (heading) {
-      blocks.push(<h3 key={`heading-${index}`} className="pt-2 text-base font-semibold text-foreground">{renderInline(heading[1])}</h3>);
+      const level = heading[1].length;
+      const cls =
+        level === 1
+          ? "pt-1 pb-1 text-lg font-bold text-foreground border-b border-border/60"
+          : level === 2
+          ? "pt-2.5 text-base font-semibold text-foreground"
+          : "pt-2 text-sm font-semibold text-foreground";
+      blocks.push(<h3 key={`heading-${index}`} className={cls}>{renderInline(heading[2])}</h3>);
       return;
     }
-    blocks.push(<p key={`paragraph-${index}`}>{renderInline(line)}</p>);
+    blocks.push(<p key={`paragraph-${index}`} className="my-1">{renderInline(line)}</p>);
   });
   flushBullets();
+  flushTable();
   return blocks;
 }
 

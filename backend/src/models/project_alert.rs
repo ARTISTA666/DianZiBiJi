@@ -29,8 +29,8 @@ pub fn alert_metric_description(metric: &str) -> &'static str {
     match metric {
         ALERT_METRIC_REVIEW_STALL_HOURS => "最老一条待审笔记的等待时长（小时）",
         ALERT_METRIC_RETURN_RATE => "近 10 条审批中退回占比（0-1）",
-        ALERT_METRIC_BLUEPRINT_STAGNANT_DAYS => "知识蓝图最近实证距今天数",
-        ALERT_METRIC_PROGRESS_DEVIATION => "蓝图待实证知识点占比（0-1）",
+        ALERT_METRIC_BLUEPRINT_STAGNANT_DAYS => "预期计划最近覆盖距今天数",
+        ALERT_METRIC_PROGRESS_DEVIATION => "未覆盖预期计划项占比（0-1）",
         _ => "未知指标",
     }
 }

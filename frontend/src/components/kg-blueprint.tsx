@@ -64,7 +64,7 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d").then((mod) => 
     <div className="flex h-[30rem] items-center justify-center text-sm text-muted-foreground">
       <div className="flex flex-col items-center gap-2">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        <span>加载知识蓝图可视化...</span>
+        <span>加载预期计划覆盖视图...</span>
       </div>
     </div>
   ),
@@ -454,7 +454,7 @@ export function KnowledgeBlueprintView({
         text: parseText.trim(),
       });
       const summary = `解析完成（${
-        result.parse_mode === "llm" ? "AI 导师模型" : "规则兜底模式"
+        result.parse_mode === "llm" ? "AI 自动解析" : "规则解析"
       }）：新增 ${result.nodes_added}、覆盖更新 ${result.nodes_updated}、新增关系 ${result.edges_added}`;
       if (result.message) setError(`${summary}；${result.message}`);
       else setError("");
@@ -463,7 +463,7 @@ export function KnowledgeBlueprintView({
       setShowParseForm(false);
       await loadBlueprint();
     } catch (e) {
-      setError(getErrorMessage(e, "蓝图解析失败"));
+      setError(getErrorMessage(e, "计划项解析失败"));
     } finally {
       setParseBusy(false);
     }
@@ -485,7 +485,7 @@ export function KnowledgeBlueprintView({
         <CardContent className="flex h-56 items-center justify-center text-sm text-muted-foreground">
           <div className="flex flex-col items-center gap-2">
             <Loader2 className="h-6 w-6 animate-spin text-primary" />
-            <span>加载项目知识蓝图与实证覆盖...</span>
+            <span>加载项目预期计划与覆盖情况...</span>
           </div>
         </CardContent>
       </Card>
@@ -513,10 +513,10 @@ export function KnowledgeBlueprintView({
             <div>
               <CardTitle className="flex items-center gap-2 text-base font-semibold">
                 <ClipboardList className="h-4 w-4 text-primary" />
-                知识蓝图（计划态 vs 实证态）
+                预期计划覆盖（计划项 vs 已获批记录）
               </CardTitle>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                依据项目计划书或组会纪要解析预期知识网络；实证记录自动覆盖，导引「下一步做什么」
+                依据项目计划书或组会纪要解析预期计划项；已获批实验记录自动匹配覆盖，提示下一步待开展实验
               </p>
             </div>
             {canWrite && (
@@ -538,8 +538,8 @@ export function KnowledgeBlueprintView({
                 {completionPct}%
               </span>
               <span className="text-xs text-muted-foreground">
-                实证覆盖 {blueprint?.coverage.covered_nodes ?? 0} /{" "}
-                {blueprint?.coverage.total_nodes ?? 0} 个计划知识点
+                已覆盖 {blueprint?.coverage.covered_nodes ?? 0} /{" "}
+                {blueprint?.coverage.total_nodes ?? 0} 个预期计划项
               </span>
             </div>
             <div className="h-2.5 min-w-48 flex-1 overflow-hidden rounded-full bg-muted">
@@ -575,12 +575,12 @@ export function KnowledgeBlueprintView({
                 aria-label="计划文本"
                 value={parseText}
                 onChange={(e) => setParseText(e.target.value)}
-                placeholder="粘贴项目大纲、实施方案或导师组会决议文本（至少 10 字）。系统解析后更新计划知识网络；组会纪要具备高来源优先级，可动态修正早期计划。"
+                placeholder="粘贴项目大纲、实施方案或导师组会决议文本（至少 10 字）。系统解析后更新预期计划网络；组会纪要具备高来源优先级，可动态修正早期计划。"
                 className="min-h-24 bg-background text-xs leading-relaxed"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <p className="text-[11px] text-muted-foreground">
-                  优先由 LLM 语义大模型智能析取；若离线则自动无缝回退至规则提取器，全部变更入库审计。
+                  优先由大模型语义解析抽取；若未启用则自动使用规则提取器，全部变更写入审计日志。
                 </p>
                 <Button
                   size="sm"
@@ -592,7 +592,7 @@ export function KnowledgeBlueprintView({
                   ) : (
                     <Sparkles className="mr-1.5 h-3.5 w-3.5" />
                   )}
-                  解析并更新蓝图
+                  解析并更新计划项
                 </Button>
               </div>
             </div>
@@ -603,11 +603,11 @@ export function KnowledgeBlueprintView({
             <div className="flex flex-wrap items-center gap-4">
               <span className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                实心节点 = 已实证
+                实心节点 = 已完成记录
               </span>
               <span className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
                 <CircleDashed className="h-3.5 w-3.5" />
-                虚线节点 = 待实证知识缺口（下一步做）
+                虚线节点 = 未覆盖计划项（待开展）
               </span>
             </div>
             <div className="text-[10px]">
@@ -617,13 +617,13 @@ export function KnowledgeBlueprintView({
         </CardContent>
       </Card>
 
-      {/* 蓝图核心画布 */}
+      {/* 预期计划核心画布 */}
       <Card className="overflow-hidden border-border/75 shadow-card bg-card">
         {/* 画布顶部操作条 */}
         <div className="flex items-center justify-between border-b border-border/60 bg-muted/20 px-3 py-1.5 text-xs">
           <div className="flex items-center gap-1.5">
             <Badge variant="outline" className="text-[10px]">
-              {graphData.nodes.length} 计划知识点 · {graphData.links.length} 逻辑关联
+              {graphData.nodes.length} 预期计划项 · {graphData.links.length} 逻辑关联
             </Badge>
           </div>
           <div className="flex items-center gap-1">
@@ -727,8 +727,8 @@ export function KnowledgeBlueprintView({
                 return bp
                   ? `${blueprintEntityTypeText(bp.entity_type)}: ${bp.label} · ${
                       bp.evidence.entity_count > 0
-                        ? `已实证 (${bp.evidence.entity_count} 笔记录)`
-                        : "待实证知识点"
+                        ? `已覆盖 (${bp.evidence.entity_count} 笔记录)`
+                        : "未覆盖计划项"
                     }`
                   : node.name;
               }}
@@ -762,11 +762,11 @@ export function KnowledgeBlueprintView({
           ) : (
             <div className="flex h-full flex-col items-center justify-center py-16 text-center">
               <FileText className="mb-3 h-10 w-10 text-muted-foreground/60" />
-              <p className="text-base font-medium text-foreground">暂无项目知识蓝图</p>
+              <p className="text-base font-medium text-foreground">暂无预期计划项</p>
               <p className="mt-1 max-w-sm text-xs text-muted-foreground">
                 {canWrite
-                  ? "点击上方「解析计划书 / 组会纪要」，从项目文本自动提取预期的知识脉络"
-                  : "请项目负责人或导师录入并解析项目计划大纲以生成知识蓝图"}
+                  ? "点击上方「解析计划书 / 组会纪要」，从项目文本自动提取预期计划项"
+                  : "请项目负责人或导师录入并解析项目计划大纲以生成预期计划列表"}
               </p>
             </div>
           )}
@@ -781,10 +781,10 @@ export function KnowledgeBlueprintView({
             <div className="flex items-center justify-between">
               <CardTitle className="flex items-center gap-1.5 text-sm font-semibold">
                 <AlertCircle className="h-4 w-4 text-amber-500" />
-                下一步指引（待实证知识缺口）
+                下一步实验建议（未覆盖计划项）
               </CardTitle>
               <Badge variant="outline" className="text-[10px]">
-                剩余 {uncoveredNodes.length} 个缺口
+                剩余 {uncoveredNodes.length} 项未覆盖
               </Badge>
             </div>
           </CardHeader>
@@ -794,8 +794,8 @@ export function KnowledgeBlueprintView({
                 <CheckCircle2 className="h-4 w-4" />
                 <span>
                   {blueprint && blueprint.coverage.total_nodes > 0
-                    ? "恭喜！全部计划知识点均已被实验记录所覆盖证实。"
-                    : "暂无待实证节点。解析计划文本后将在此生成下一步科研建议清单。"}
+                    ? "全部预期计划项均已被获批实验记录覆盖。"
+                    : "暂无未覆盖计划项。解析计划文本后将在此生成待开展计划清单。"}
                 </span>
               </div>
             ) : (
@@ -853,11 +853,11 @@ export function KnowledgeBlueprintView({
                   </div>
                   {selectedNode.evidence.entity_count > 0 ? (
                     <Badge className="bg-emerald-600 text-white text-[10px] py-0">
-                      已实证 · {selectedNode.evidence.entity_count} 处
+                      已覆盖 · {selectedNode.evidence.entity_count} 处
                     </Badge>
                   ) : (
                     <Badge variant="outline" className="border-dashed text-amber-600 text-[10px] py-0">
-                      待实证缺口
+                      未覆盖项
                     </Badge>
                   )}
                 </div>
@@ -885,7 +885,7 @@ export function KnowledgeBlueprintView({
 
                 {selectedNode.evidence.last_evidence_at && (
                   <p className="text-muted-foreground">
-                    最近实证记录：
+                    最近匹配记录：
                     <span className="text-foreground">
                       {new Date(selectedNode.evidence.last_evidence_at).toLocaleString()}
                     </span>
@@ -899,15 +899,15 @@ export function KnowledgeBlueprintView({
                     onClick={() => {
                       const isProven = selectedNode.evidence.entity_count > 0;
                       const promptText = isProven
-                        ? `围绕项目知识蓝图中的已实证节点【${selectedNode.label}】（类型：${blueprintEntityTypeText(selectedNode.entity_type)}${selectedNode.description ? `，描述：${selectedNode.description}` : ""}），请结合已有实验数据与关联实体提供进一步的深入研究或验证建议。`
-                        : `围绕项目知识蓝图中的待实证缺口【${selectedNode.label}】（类型：${blueprintEntityTypeText(selectedNode.entity_type)}${selectedNode.description ? `，描述：${selectedNode.description}` : ""}），请给出下一步具体实验方案设计与实证补齐建议。`;
+                        ? `围绕项目预期计划项【${selectedNode.label}】（类型：${blueprintEntityTypeText(selectedNode.entity_type)}${selectedNode.description ? `，描述：${selectedNode.description}` : ""}），请结合已有实验数据与关联实体提供进一步的深入研究或验证建议。`
+                        : `围绕项目未覆盖计划项【${selectedNode.label}】（类型：${blueprintEntityTypeText(selectedNode.entity_type)}${selectedNode.description ? `，描述：${selectedNode.description}` : ""}），请给出下一步具体实验方案设计与补充建议。`;
                       router.push(`/projects/${projectId}/ai?q=${encodeURIComponent(promptText)}`);
                     }}
                   >
                     <Sparkles className="h-3.5 w-3.5 text-amber-300" />
                     {selectedNode.evidence.entity_count > 0
-                      ? "让 AI 围绕此节点给建议"
-                      : "让 AI 围绕此缺口给建议"}
+                      ? "AI 生成延伸实验建议"
+                      : "AI 生成实验补充建议"}
                   </Button>
 
                   <div className="flex items-center justify-between">
@@ -918,7 +918,7 @@ export function KnowledgeBlueprintView({
                       onClick={() => focusOnNode(selectedNode.id)}
                     >
                       <Focus className="mr-1 h-3 w-3" />
-                      定位在蓝图中
+                      在计划视图中定位
                     </Button>
                     {canWrite && (
                       <Button
@@ -927,7 +927,7 @@ export function KnowledgeBlueprintView({
                         className="h-7 text-xs text-destructive hover:bg-destructive/10"
                         onClick={() => handleRetire(selectedNode.id)}
                       >
-                        作废此计划节点
+                        停用该计划项
                       </Button>
                     )}
                   </div>
@@ -935,30 +935,38 @@ export function KnowledgeBlueprintView({
               </div>
             ) : (
               <p className="text-xs text-muted-foreground py-2">
-                点击蓝图中的任一节点或上方「待实证知识缺口」标签，在此查看实体规格与证据映射。
+                点击计划视图中的任一节点或左侧「未覆盖计划项」标签，在此查看实体规格与覆盖来源。
               </p>
             )}
 
-            {/* 来源解析文档清单 */}
+            {/* 来源解析文档清单（按标题去重保留最新条目，避免重复堆叠） */}
             <div className="space-y-1.5 border-t border-border/50 pt-2">
               <p className="text-[11px] font-medium text-foreground">来源文档解析历史</p>
               {(blueprint?.documents || []).length === 0 ? (
                 <p className="text-[10px] text-muted-foreground">暂无解析文档记录</p>
               ) : (
-                (blueprint?.documents || []).slice(0, 3).map((doc) => (
-                  <div
-                    key={doc.id}
-                    className="flex items-center justify-between rounded border border-border/50 bg-background/50 px-2 py-1 text-[11px] text-muted-foreground"
-                  >
-                    <span className="truncate max-w-[16rem]">
-                      <FileText className="mr-1.5 inline h-3 w-3 text-primary" />
-                      {doc.title}
-                    </span>
-                    <span className="text-[10px]">
-                      {SOURCE_KIND_TEXT[doc.source_kind] || doc.source_kind} · {doc.parse_mode === "llm" ? "AI" : "规则"}
-                    </span>
-                  </div>
-                ))
+                Array.from(
+                  new Map(
+                    [...(blueprint?.documents || [])]
+                      .reverse()
+                      .map((doc) => [`${doc.source_kind}::${doc.title}`, doc]),
+                  ).values(),
+                )
+                  .slice(0, 3)
+                  .map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="flex items-center justify-between rounded border border-border/50 bg-background/50 px-2 py-1 text-[11px] text-muted-foreground"
+                    >
+                      <span className="truncate max-w-[16rem]">
+                        <FileText className="mr-1.5 inline h-3 w-3 text-primary" />
+                        {doc.title}
+                      </span>
+                      <span className="text-[10px] tabular-nums">
+                        {SOURCE_KIND_TEXT[doc.source_kind] || doc.source_kind} · {doc.created_at.slice(0, 10)}
+                      </span>
+                    </div>
+                  ))
               )}
             </div>
           </CardContent>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, BellRing, Check, Loader2, Settings2 } from "lucide-react";
+import { AlertTriangle, BellRing, Check, ChevronDown, ChevronUp, Loader2, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -141,7 +141,7 @@ export function ProjectAlertsPanel({
             <div>
               <CardTitle className="flex items-center gap-2 text-base font-semibold">
                 <BellRing className="h-4 w-4" />
-                预警收件箱
+                项目预警记录
               </CardTitle>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 按需评估四项项目指标，越界触发预警并由管理员确认与调阈，处置全程写入审计日志
@@ -149,8 +149,9 @@ export function ProjectAlertsPanel({
             </div>
             <div className="flex gap-2">
               <Button size="sm" variant="outline" onClick={() => setShowThresholds((v) => !v)} disabled={!canManage}>
-                <Settings2 className="mr-2 h-3.5 w-3.5" />
+                <Settings2 className="mr-1.5 h-3.5 w-3.5" />
                 {showThresholds ? "收起阈值" : "调整阈值"}
+                {showThresholds ? <ChevronUp className="ml-1 h-3.5 w-3.5" /> : <ChevronDown className="ml-1 h-3.5 w-3.5" />}
               </Button>
               <Button size="sm" onClick={handleEvaluate} disabled={evaluating}>
                 {evaluating ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <BellRing className="mr-2 h-3.5 w-3.5" />}

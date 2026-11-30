@@ -1180,9 +1180,9 @@ export function KnowledgeGraphVisualization({
 
               <div className="grid grid-cols-2 gap-2 py-3 border-b border-border/50 text-xs">
                 <div className="rounded-md bg-muted/40 p-2">
-                  <p className="text-[10px] text-muted-foreground">{selectedDetails.noteFactCount === null ? "当前关联" : "当前视图的笔记内容关联"}</p>
+                  <p className="text-[10px] text-muted-foreground">直接关联</p>
                   <p className="text-base font-bold text-foreground">
-                    {selectedDetails.noteFactCount ?? selectedDetails.node.degree} <span className="text-[10px] font-normal text-muted-foreground">条关联</span>
+                    {selectedDetails.node.degree} <span className="text-[10px] font-normal text-muted-foreground">条关联</span>
                   </p>
                 </div>
                 <div className="rounded-md bg-muted/40 p-2">
@@ -1193,7 +1193,7 @@ export function KnowledgeGraphVisualization({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto py-2 space-y-1.5 min-h-0">
+              <div className="flex-1 overflow-y-auto py-2 pr-1.5 space-y-1.5 min-h-0 [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 hover:[&::-webkit-scrollbar-thumb]:bg-slate-400">
                 <p className="text-[11px] font-medium text-muted-foreground">
                   直接关联实体 ({selectedDetails.connected.length})
                 </p>
