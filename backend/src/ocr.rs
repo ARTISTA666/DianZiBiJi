@@ -4,10 +4,13 @@ use std::{
     time::Duration,
 };
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use flate2::read::GzDecoder;
 use image::{imageops, GrayImage, ImageFormat, Luma};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::{process::Command, time::timeout};
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::config::Settings;
@@ -176,6 +179,112 @@ async fn extract_pdf(path: &Path) -> Result<String, OcrError> {
 }
 
 async fn extract_image(settings: &Settings, path: &Path) -> Result<(String, String), OcrError> {
+    match settings.ocr_engine.trim() {
+        "tesseract" => extract_image_tesseract(settings, path).await,
+        "rapidocr" => extract_image_rapidocr(settings, path).await,
+        "rapidocr_with_fallback" => {
+            if settings.ocr_service_url.trim().is_empty() {
+                return extract_image_tesseract(settings, path).await;
+            }
+            match extract_image_rapidocr(settings, path).await {
+                Ok(result) if !result.0.trim().is_empty() => Ok(result),
+                Ok(_) => {
+                    warn!("RapidOCR returned empty text; falling back to Tesseract");
+                    extract_image_tesseract(settings, path).await
+                }
+                Err(error) => {
+                    warn!(%error, "RapidOCR failed; falling back to Tesseract");
+                    extract_image_tesseract(settings, path).await
+                }
+            }
+        }
+        other => Err(OcrError::Unsupported(format!(
+            "Unsupported OCR_ENGINE: {other}"
+        ))),
+    }
+}
+
+#[derive(Serialize)]
+struct RapidOcrRequest<'a> {
+    image_base64: &'a str,
+    filename: &'a str,
+    auto_rotate: bool,
+}
+
+#[derive(Deserialize)]
+struct RapidOcrResponse {
+    text: String,
+    engine: Option<String>,
+    rotated_degrees: Option<i32>,
+    avg_confidence: Option<f64>,
+}
+
+async fn extract_image_rapidocr(
+    settings: &Settings,
+    path: &Path,
+) -> Result<(String, String), OcrError> {
+    let base_url = settings.ocr_service_url.trim().trim_end_matches('/');
+    if base_url.is_empty() {
+        return Err(OcrError::Unsupported(
+            "OCR_SERVICE_URL is not configured".to_owned(),
+        ));
+    }
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|error| OcrError::Internal(error.to_string()))?;
+    let encoded = BASE64_STANDARD.encode(&bytes);
+    let filename = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("image");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(
+            settings.ocr_service_timeout_seconds.max(1),
+        ))
+        .build()
+        .map_err(|error| OcrError::Internal(error.to_string()))?;
+    let response = client
+        .post(format!("{base_url}/ocr"))
+        .json(&RapidOcrRequest {
+            image_base64: &encoded,
+            filename,
+            auto_rotate: true,
+        })
+        .send()
+        .await
+        .map_err(|error| OcrError::Unsupported(format!("RapidOCR service error: {error}")))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(OcrError::Unsupported(format!(
+            "RapidOCR service returned {status}: {}",
+            body.trim()
+        )));
+    }
+    let payload: RapidOcrResponse = response
+        .json()
+        .await
+        .map_err(|error| OcrError::Unsupported(format!("Invalid RapidOCR response: {error}")))?;
+    let engine_label = payload
+        .engine
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("rapidocr:pp-ocrv6");
+    let rotated = payload.rotated_degrees.unwrap_or(0);
+    let method = match payload.avg_confidence {
+        Some(conf) if conf.is_finite() => {
+            format!("{engine_label};auto_rotate={rotated};avg_conf={conf:.2}")
+        }
+        _ => format!("{engine_label};auto_rotate={rotated}"),
+    };
+    Ok((payload.text.trim().to_owned(), method))
+}
+
+async fn extract_image_tesseract(
+    settings: &Settings,
+    path: &Path,
+) -> Result<(String, String), OcrError> {
     let languages = list_tesseract_languages().await?;
     let requested: Vec<String> = settings
         .ocr_languages
@@ -432,5 +541,111 @@ mod tests {
         }
         let threshold = otsu_threshold(&image);
         assert!((10..240).contains(&threshold));
+    }
+
+    async fn spawn_mock_ocr_server(
+        status_line: &str,
+        body: &str,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let response = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let handle = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn rapidocr_extract_returns_text_and_method() {
+        let dir = tempfile::tempdir().unwrap();
+        let img_path = dir.path().join("note.png");
+        let img = GrayImage::from_pixel(16, 16, Luma([240]));
+        img.save(&img_path).unwrap();
+
+        let body = r#"{"text":"实验日期 2026-7-15\nPBS 200uL","engine":"rapidocr:pp-ocrv6","rotated_degrees":90,"avg_confidence":0.912}"#;
+        let (url, _handle) = spawn_mock_ocr_server("200 OK", body).await;
+
+        let settings = crate::config::Settings::from_map(&std::collections::HashMap::from([
+            ("OCR_ENGINE".to_owned(), "rapidocr".to_owned()),
+            ("OCR_SERVICE_URL".to_owned(), url),
+        ]))
+        .unwrap();
+
+        let extracted = super::extract_text(
+            &settings,
+            &super::OcrSource {
+                file_id: 1,
+                original_filename: "note.png".to_owned(),
+                storage_path: img_path.to_string_lossy().into_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(extracted.text, "实验日期 2026-7-15\nPBS 200uL");
+        assert_eq!(
+            extracted.extraction_method,
+            "rapidocr:pp-ocrv6;auto_rotate=90;avg_conf=0.91"
+        );
+    }
+
+    #[tokio::test]
+    async fn rapidocr_strict_mode_errors_and_fallback_leaves_rapidocr_error_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let img_path = dir.path().join("note.png");
+        let img = GrayImage::from_pixel(16, 16, Luma([240]));
+        img.save(&img_path).unwrap();
+
+        let (url_strict, _h1) = spawn_mock_ocr_server("500 Internal Server Error", "boom").await;
+        let strict_settings =
+            crate::config::Settings::from_map(&std::collections::HashMap::from([
+                ("OCR_ENGINE".to_owned(), "rapidocr".to_owned()),
+                ("OCR_SERVICE_URL".to_owned(), url_strict),
+            ]))
+            .unwrap();
+        let strict_err = super::extract_text(
+            &strict_settings,
+            &super::OcrSource {
+                file_id: 2,
+                original_filename: "note.png".to_owned(),
+                storage_path: img_path.to_string_lossy().into_owned(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(strict_err
+            .to_string()
+            .contains("RapidOCR service returned 500"));
+
+        let (url_fb, _h2) = spawn_mock_ocr_server("500 Internal Server Error", "boom").await;
+        let fb_settings = crate::config::Settings::from_map(&std::collections::HashMap::from([
+            ("OCR_ENGINE".to_owned(), "rapidocr_with_fallback".to_owned()),
+            ("OCR_SERVICE_URL".to_owned(), url_fb),
+        ]))
+        .unwrap();
+        // Verify fallback attempts Tesseract rather than surfacing the RapidOCR 500 error directly.
+        if let Err(fb_err) = super::extract_text(
+            &fb_settings,
+            &super::OcrSource {
+                file_id: 3,
+                original_filename: "note.png".to_owned(),
+                storage_path: img_path.to_string_lossy().into_owned(),
+            },
+        )
+        .await
+        {
+            assert!(
+                !fb_err.to_string().contains("RapidOCR"),
+                "unexpected rapidocr error after fallback: {fb_err}"
+            );
+        }
     }
 }

@@ -59,6 +59,9 @@ pub struct Settings {
     pub document_text_max_chars: usize,
     pub upload_max_bytes: usize,
     pub storage_root: String,
+    pub ocr_engine: String,
+    pub ocr_service_url: String,
+    pub ocr_service_timeout_seconds: u64,
     pub ocr_languages: String,
     pub ocr_preprocessing: String,
     pub ocr_page_segmentation_mode: u8,
@@ -156,6 +159,9 @@ impl Settings {
             document_text_max_chars: parse(values, "DOCUMENT_TEXT_MAX_CHARS", 2_000_000)?,
             upload_max_bytes: parse(values, "UPLOAD_MAX_BYTES", 50 * 1024 * 1024)?,
             storage_root: get("STORAGE_ROOT", "/storage"),
+            ocr_engine: get("OCR_ENGINE", "tesseract"),
+            ocr_service_url: get("OCR_SERVICE_URL", ""),
+            ocr_service_timeout_seconds: parse(values, "OCR_SERVICE_TIMEOUT_SECONDS", 60)?,
             ocr_languages: get("OCR_LANGUAGES", "chi_sim+eng"),
             ocr_preprocessing: get("OCR_PREPROCESSING", "grayscale_otsu"),
             ocr_page_segmentation_mode: parse(values, "OCR_PAGE_SEGMENTATION_MODE", 3)?,
@@ -204,6 +210,27 @@ impl Settings {
 
     fn validate_runtime(&self) -> Result<(), ConfigError> {
         self.validate_embedding()?;
+        if !matches!(
+            self.ocr_engine.as_str(),
+            "tesseract" | "rapidocr" | "rapidocr_with_fallback"
+        ) {
+            return Err(ConfigError::InvalidValue {
+                name: "OCR_ENGINE",
+                value: self.ocr_engine.clone(),
+            });
+        }
+        validate_range(
+            "OCR_SERVICE_TIMEOUT_SECONDS",
+            self.ocr_service_timeout_seconds,
+            1,
+            600,
+        )?;
+        if self.ocr_engine == "rapidocr" && self.ocr_service_url.trim().is_empty() {
+            return Err(ConfigError::InvalidValue {
+                name: "OCR_SERVICE_URL",
+                value: self.ocr_service_url.clone(),
+            });
+        }
         if !matches!(self.ai_provider.as_str(), "deepseek" | "openai_compatible") {
             return Err(ConfigError::InvalidValue {
                 name: "AI_PROVIDER",
@@ -749,5 +776,33 @@ mod tests {
             .unwrap_err();
             assert!(error.to_string().contains(name));
         }
+    }
+
+    #[test]
+    fn ocr_engine_settings_validate_supported_modes() {
+        let defaults = Settings::from_map(&HashMap::new()).unwrap();
+        assert_eq!(defaults.ocr_engine, "tesseract");
+        assert_eq!(defaults.ocr_service_timeout_seconds, 60);
+
+        let fallback = Settings::from_map(&HashMap::from([
+            ("OCR_ENGINE".to_owned(), "rapidocr_with_fallback".to_owned()),
+            ("OCR_SERVICE_URL".to_owned(), "http://ocr:8090".to_owned()),
+        ]))
+        .unwrap();
+        assert_eq!(fallback.ocr_engine, "rapidocr_with_fallback");
+
+        let invalid = Settings::from_map(&HashMap::from([(
+            "OCR_ENGINE".to_owned(),
+            "unknown_engine".to_owned(),
+        )]))
+        .unwrap_err();
+        assert!(invalid.to_string().contains("OCR_ENGINE"));
+
+        let missing_url = Settings::from_map(&HashMap::from([(
+            "OCR_ENGINE".to_owned(),
+            "rapidocr".to_owned(),
+        )]))
+        .unwrap_err();
+        assert!(missing_url.to_string().contains("OCR_SERVICE_URL"));
     }
 }

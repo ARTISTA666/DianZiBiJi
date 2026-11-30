@@ -22,6 +22,22 @@ services:
           memory: 2g
     restart: unless-stopped
 
+  ocr:
+    build:
+      context: ./ocr-service
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1536m
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
@@ -32,6 +48,9 @@ services:
     environment:
       POSTGRES_HOST: db
       STORAGE_ROOT: /storage
+      OCR_ENGINE: ${OCR_ENGINE:-rapidocr_with_fallback}
+      OCR_SERVICE_URL: ${OCR_SERVICE_URL:-http://ocr:8090}
+      OCR_SERVICE_TIMEOUT_SECONDS: ${OCR_SERVICE_TIMEOUT_SECONDS:-60}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8001}:8000"
     volumes:
@@ -39,6 +58,8 @@ services:
       - ./docs:/app/docs:ro
     depends_on:
       db:
+        condition: service_healthy
+      ocr:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8000/ready"]
