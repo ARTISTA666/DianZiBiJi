@@ -31,7 +31,7 @@ export function OcrDialog({
   return (
     <Dialog open={!!file} onOpenChange={onOpenChange}>
       {file && (
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-2xl">
           <DialogHeader><DialogTitle>OCR — {file.original_filename}</DialogTitle></DialogHeader>
           <div className="space-y-4">
             {busy ? (
@@ -43,13 +43,13 @@ export function OcrDialog({
               <>
                 <div className="space-y-2">
                   <p className="text-sm font-medium">识别文本</p>
-                  <div className="rounded-md border bg-muted/30 p-3 text-sm whitespace-pre-wrap max-h-40 overflow-y-auto">{result?.raw_text}</div>
+                  <div className="rounded-md border bg-muted/30 p-3 text-sm whitespace-pre-wrap max-h-60 overflow-y-auto">{result?.raw_text}</div>
                 </div>
                 <div className="space-y-2">
                   <p className="text-sm font-medium">校对文本</p>
                   <Textarea
                     aria-label="OCR 校对文本"
-                    rows={6}
+                    rows={7}
                     value={draft}
                     onChange={(e) => onDraftChange(e.target.value)}
                     readOnly={result?.review_status === "confirmed" || !canReview}
