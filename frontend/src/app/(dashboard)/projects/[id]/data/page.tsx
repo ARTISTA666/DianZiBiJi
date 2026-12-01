@@ -16,6 +16,7 @@ import { knowledgeSyncText } from "@/components/constants";
 import { useActionFeedback } from "@/hooks/use-action-feedback";
 import { useConfirmDialog } from "@/hooks/use-confirm-dialog";
 import { FilesListSkeleton } from "@/components/skeletons";
+import { FileDownloadButton } from "@/components/file-download-button";
 import { UploadSection, categoryText } from "./upload-section";
 import { OcrDialog } from "./ocr-dialog";
 import { RejectDialog } from "./reject-dialog";
@@ -264,9 +265,9 @@ export default function DataPage() {
         <div className="space-y-2">
           {visibleFiles.map((f) => (
             <Card id={`file-${f.id}`} key={f.id} data-testid={`file-row-${f.id}`}>
-              <CardContent className="flex items-center justify-between py-3">
+              <CardContent className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium truncate">{f.original_filename}</p>
+                  <FileDownloadButton file={f} />
                   <p className="text-xs text-muted-foreground">{categoryText[f.file_category] || f.file_category} · {formatFileSize(f.file_size)}</p>
                   {f.note_id !== null && (
                     <p className="text-xs text-muted-foreground truncate">
@@ -279,7 +280,7 @@ export default function DataPage() {
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                   {f.file_category === "knowledge_document" && (
                     <Badge variant={f.status === "approved" ? "success" : f.status === "rejected" ? "destructive" : "secondary"}>
                       {fileStatusText[f.status] || f.status}

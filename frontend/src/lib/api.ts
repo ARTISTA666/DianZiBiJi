@@ -1232,8 +1232,16 @@ export function patchProjectKnowledgeBlueprintNode(
   );
 }
 
+function fileDownloadPath(fileId: number) {
+  return `/files/${fileId}/download`;
+}
+
 export function fileDownloadUrl(fileId: number) {
-  return `${API_BASE_URL}/files/${fileId}/download`;
+  return `${API_BASE_URL}${fileDownloadPath(fileId)}`;
+}
+
+export function downloadOriginalFile(fileId: number) {
+  return apiFetch(fileDownloadPath(fileId), undefined, undefined, (response) => response.blob());
 }
 
 // ── Search ────────────────────────────────────────────────

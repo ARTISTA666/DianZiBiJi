@@ -23,6 +23,7 @@ import {
 import { statusText } from "@/components/constants";
 import { fileDownloadUrl, type NoteVersion, type NoteApproval, type ProjectMember, type StoredFile } from "@/lib/api";
 import { ImageCarousel, type CarouselImage } from "@/components/image-carousel";
+import { FileDownloadButton } from "@/components/file-download-button";
 
 export type NoteItem = {
   id: number;
@@ -208,13 +209,16 @@ export function NoteDetailDialog({
               <div className="space-y-2">
                 <p className="text-sm font-medium">其他附件文档</p>
                 {nonImageAttachments.map((file) => (
-                  <Link
-                    key={file.id}
-                    href={`/projects/${projectId}/data#file-${file.id}`}
-                    className="block rounded-md border p-2 text-sm hover:bg-muted/60"
-                  >
-                    {file.original_filename}
-                  </Link>
+                  <div key={file.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2">
+                    <FileDownloadButton file={file} />
+                    <Link
+                      href={`/projects/${projectId}/data#file-${file.id}`}
+                      aria-label={`在资料页查看 ${file.original_filename}`}
+                      className="shrink-0 text-xs text-muted-foreground hover:underline"
+                    >
+                      在资料页查看
+                    </Link>
+                  </div>
                 ))}
               </div>
             )}
