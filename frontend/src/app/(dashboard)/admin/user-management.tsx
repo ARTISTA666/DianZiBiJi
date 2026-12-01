@@ -41,6 +41,10 @@ export function UserManagement({ token, currentUser, users, busy, runAction }: P
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState("member");
+  const [statusFilter, setStatusFilter] = useState("active");
+  const visibleUsers = users.filter((user) =>
+    statusFilter === "all" ? true : user.status === statusFilter,
+  );
 
   const handleCreateUser = async (event: FormEvent) => {
     event.preventDefault();
@@ -78,11 +82,21 @@ export function UserManagement({ token, currentUser, users, busy, runAction }: P
         </CardContent>
       </Card>
       <Card>
-        <CardHeader><CardTitle className="text-base">账号列表（{users.length}）</CardTitle></CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-3">
+          <CardTitle className="text-base">账号列表（{visibleUsers.length}）</CardTitle>
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="h-9 w-[140px]" aria-label="账号状态筛选"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="active">启用账号</SelectItem>
+              <SelectItem value="disabled">停用账号</SelectItem>
+              <SelectItem value="all">全部账号</SelectItem>
+            </SelectContent>
+          </Select>
+        </CardHeader>
         <CardContent>
           <Table>
             <TableHeader><TableRow><TableHead>账号</TableHead><TableHead>显示名</TableHead><TableHead>角色</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
-            <TableBody>{users.map((user) => {
+            <TableBody>{visibleUsers.map((user) => {
               const self = user.id === currentUser.id;
               return (
                 <TableRow key={user.id} data-testid={`admin-user-${user.id}`}>
