@@ -71,9 +71,19 @@ interface UploadSectionProps {
   /** 上传失败回传错误文案，由父组件统一展示 */
   onError: (message: string) => void;
   notes: Note[];
+  /** 从笔记详情跳转携带的预选关联笔记 ID，可选 */
+  initialNoteId?: string;
 }
 
-export function UploadSection({ projectId, token, onStart, onUploaded, onError, notes }: UploadSectionProps) {
+export function UploadSection({
+  projectId,
+  token,
+  onStart,
+  onUploaded,
+  onError,
+  notes,
+  initialNoteId,
+}: UploadSectionProps) {
   const [category, setCategory] = useState("note_attachment");
   const [noteId, setNoteId] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -81,16 +91,29 @@ export function UploadSection({ projectId, token, onStart, onUploaded, onError, 
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const contextEpoch = useRef(0);
   const uploadActive = useRef(false);
+  const appliedInitialNote = useRef<string | null>(null);
 
   useEffect(() => {
     contextEpoch.current += 1;
     uploadActive.current = false;
+    appliedInitialNote.current = null;
     setSelectedFiles([]);
     setNoteId("");
     setUploading(false);
     setUploadProgress(null);
     return () => { contextEpoch.current += 1; };
   }, [projectId, token]);
+
+  useEffect(() => {
+    if (!initialNoteId || uploadActive.current) return;
+    const key = `${projectId}:${initialNoteId}`;
+    if (appliedInitialNote.current === key || appliedInitialNote.current === "__manual__") return;
+    if (notes.some((note) => String(note.id) === initialNoteId)) {
+      appliedInitialNote.current = key;
+      setCategory("note_attachment");
+      setNoteId(initialNoteId);
+    }
+  }, [initialNoteId, notes, projectId]);
 
   const handleFilesSelected = useCallback((files: File[]) => {
     if (uploadActive.current) return;
@@ -153,14 +176,14 @@ export function UploadSection({ projectId, token, onStart, onUploaded, onError, 
   return (
     <Card>
       <CardContent className="flex items-start gap-3 py-4">
-        <Select value={category} disabled={uploading} onValueChange={(value) => { if (!uploadActive.current) { setCategory(value); setSelectedFiles([]); } }}>
+        <Select value={category} disabled={uploading} onValueChange={(value) => { if (!uploadActive.current) { appliedInitialNote.current = "__manual__"; setCategory(value); setSelectedFiles([]); } }}>
           <SelectTrigger aria-label="文件类别" className="w-36 mt-2"><SelectValue /></SelectTrigger>
           <SelectContent>
             {categories.map((c) => (<SelectItem key={c} value={c}>{categoryText[c] || c}</SelectItem>))}
           </SelectContent>
         </Select>
         {category === "note_attachment" && (
-          <Select value={noteId} disabled={uploading} onValueChange={(value) => { if (!uploadActive.current) setNoteId(value); }}>
+          <Select value={noteId} disabled={uploading} onValueChange={(value) => { if (!uploadActive.current) { appliedInitialNote.current = "__manual__"; setNoteId(value); } }}>
             <SelectTrigger aria-label="关联笔记" className="w-52 mt-2"><SelectValue placeholder="选择关联笔记" /></SelectTrigger>
             <SelectContent>
               {notes.map((note) => (

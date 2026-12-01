@@ -8,9 +8,10 @@ import {
   Archive,
   Trash2,
   Image as ImageIcon,
+  Upload,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, useRef, type ChangeEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { statusText } from "@/components/constants";
 import { fileDownloadUrl, type NoteVersion, type NoteApproval, type ProjectMember, type StoredFile } from "@/lib/api";
+import { NOTE_ATTACHMENT_ACCEPT } from "@/lib/knowledge-files";
 import { ImageCarousel, type CarouselImage } from "@/components/image-carousel";
 import { FileDownloadButton } from "@/components/file-download-button";
 
@@ -51,6 +53,9 @@ interface NoteDetailDialogProps {
   members: ProjectMember[];
   canReview?: boolean;
   canWrite?: boolean;
+  onUploadAttachments?: (noteId: number, files: File[]) => void | Promise<void>;
+  uploadingAttachments?: boolean;
+  attachmentUploadError?: string;
 }
 
 const isImageFile = (file: StoredFile) => {
@@ -73,9 +78,25 @@ export function NoteDetailDialog({
   members,
   canReview = false,
   canWrite = false,
+  onUploadAttachments,
+  uploadingAttachments = false,
+  attachmentUploadError = "",
 }: NoteDetailDialogProps) {
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
   // 审批记录按 created_at 倒序返回，第一条退回即最近一次退回意见。
   const latestReturn = approvals.find((a) => a.action === "returned");
+  const canAttachInDetail = Boolean(
+    canWrite && note && note.status !== "archived" && note.status !== "voided",
+  );
+
+  const handleAttachmentSelect = (event: ChangeEvent<HTMLInputElement>) => {
+    if (!note || !onUploadAttachments || !event.target.files) return;
+    const files = Array.from(event.target.files);
+    event.target.value = "";
+    if (files.length > 0) {
+      void onUploadAttachments(note.id, files);
+    }
+  };
 
   // 提取日记关联的多张图片（优先附件图片，其次正文中的图片）
   const noteImages: CarouselImage[] = useMemo(() => {
@@ -174,6 +195,16 @@ export function NoteDetailDialog({
               </div>
             )}
 
+            {/* 待审核状态轻提示，避免把正文里的实验结论误读为已获审批通过 */}
+            {note.status === "submitted" && (
+              <div
+                className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+                role="status"
+              >
+                当前记录处于待审核状态：正文中的实验结论尚未通过审批确认，需由具备审批权限的成员复核后才计入已获批记录。
+              </div>
+            )}
+
             {/* 日记多图画廊与左右切换轮播 */}
             {noteImages.length > 0 && (
               <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
@@ -205,21 +236,71 @@ export function NoteDetailDialog({
             )}
 
             {/* 非图片附件 */}
-            {nonImageAttachments.length > 0 && (
+            {(nonImageAttachments.length > 0 || canAttachInDetail) && (
               <div className="space-y-2">
-                <p className="text-sm font-medium">其他附件文档</p>
-                {nonImageAttachments.map((file) => (
-                  <div key={file.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2">
-                    <FileDownloadButton file={file} />
-                    <Link
-                      href={`/projects/${projectId}/data#file-${file.id}`}
-                      aria-label={`在资料页查看 ${file.original_filename}`}
-                      className="shrink-0 text-xs text-muted-foreground hover:underline"
-                    >
-                      在资料页查看
-                    </Link>
-                  </div>
-                ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium">
+                    其他附件文档{nonImageAttachments.length > 0 ? `（${nonImageAttachments.length}）` : ""}
+                  </p>
+                  {canAttachInDetail && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onUploadAttachments && (
+                        <>
+                          <input
+                            ref={attachmentInputRef}
+                            type="file"
+                            multiple
+                            accept={NOTE_ATTACHMENT_ACCEPT}
+                            aria-label="上传原始数据或文档附件"
+                            className="hidden"
+                            onChange={handleAttachmentSelect}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-xs gap-1"
+                            disabled={uploadingAttachments}
+                            isLoading={uploadingAttachments}
+                            onClick={() => attachmentInputRef.current?.click()}
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                            {uploadingAttachments ? "上传中..." : "上传原始附件"}
+                          </Button>
+                        </>
+                      )}
+                      <Link
+                        href={`/projects/${projectId}/data?note_id=${note.id}`}
+                        className="text-xs text-muted-foreground hover:underline"
+                      >
+                        去资料页管理
+                      </Link>
+                    </div>
+                  )}
+                </div>
+                {attachmentUploadError && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {attachmentUploadError}
+                  </p>
+                )}
+                {nonImageAttachments.length > 0 ? (
+                  nonImageAttachments.map((file) => (
+                    <div key={file.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2">
+                      <FileDownloadButton file={file} />
+                      <Link
+                        href={`/projects/${projectId}/data#file-${file.id}`}
+                        aria-label={`在资料页查看 ${file.original_filename}`}
+                        className="shrink-0 text-xs text-muted-foreground hover:underline"
+                      >
+                        在资料页查看
+                      </Link>
+                    </div>
+                  ))
+                ) : (
+                  <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
+                    暂无原始数据或文档附件，可直接点击右上角“上传原始附件”附 CSV、XLSX、日志或 PDF 原件。
+                  </p>
+                )}
               </div>
             )}
 

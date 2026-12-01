@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, ChangeEvent, FormEvent } from "react";
-import { ImagePlus, X, Upload } from "lucide-react";
+import { ImagePlus, Paperclip, X, Upload } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -20,6 +20,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { Template } from "@/lib/api";
+import { NOTE_ATTACHMENT_ACCEPT } from "@/lib/knowledge-files";
+import { formatFileSize } from "@/lib/utils";
+
+const DEFAULT_FREEFORM_EXPERIMENT_TYPE = "通用实验";
 
 export interface NoteFormData {
   title: string;
@@ -42,6 +46,8 @@ interface NoteFormDialogProps {
   error: string;
   pendingImages?: File[];
   onPendingImagesChange?: (files: File[]) => void;
+  pendingAttachments?: File[];
+  onPendingAttachmentsChange?: (files: File[]) => void;
 }
 
 export function NoteFormDialog({
@@ -56,17 +62,27 @@ export function NoteFormDialog({
   templates,
   pendingImages = [],
   onPendingImagesChange,
+  pendingAttachments = [],
+  onPendingAttachmentsChange,
 }: NoteFormDialogProps) {
   const [titleError, setTitleError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
   const selectedTemplate = templates.find((template) => template.id === form.template_id);
   const templateFields = selectedTemplate?.schema_json.fields ?? [];
 
   const handleTemplateChange = (value: string) => {
     if (value === "__none_template__") {
+      const currentIsTemplateType = templates.some(
+        (item) => item.id === form.template_id && item.experiment_type === form.experiment_type,
+      );
       onFormChange({
         ...form,
         template_id: null,
+        experiment_type:
+          !form.experiment_type.trim() || currentIsTemplateType
+            ? DEFAULT_FREEFORM_EXPERIMENT_TYPE
+            : form.experiment_type,
         fixed_fields_json: {},
       });
       return;
@@ -109,6 +125,20 @@ export function NoteFormDialog({
   const removePendingImage = (index: number) => {
     if (!onPendingImagesChange) return;
     onPendingImagesChange(pendingImages.filter((_, i) => i !== index));
+  };
+
+  const handleAttachmentChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || !onPendingAttachmentsChange) return;
+    const newFiles = Array.from(e.target.files);
+    if (newFiles.length > 0) {
+      onPendingAttachmentsChange([...pendingAttachments, ...newFiles]);
+    }
+    e.target.value = "";
+  };
+
+  const removePendingAttachment = (index: number) => {
+    if (!onPendingAttachmentsChange) return;
+    onPendingAttachmentsChange(pendingAttachments.filter((_, i) => i !== index));
   };
 
   return (
@@ -166,6 +196,20 @@ export function NoteFormDialog({
               />
             </div>
           </div>
+          {!form.template_id && (
+            <div className="space-y-2">
+              <Label htmlFor="nexperiment-type">实验类型</Label>
+              <Input
+                id="nexperiment-type"
+                required
+                value={form.experiment_type}
+                onChange={(e) =>
+                  onFormChange({ ...form, experiment_type: e.target.value })
+                }
+                placeholder="例如：通用实验、温湿度校准、样本前处理"
+              />
+            </div>
+          )}
           {templateFields.map((field) => (
             <div key={field.key} className="space-y-2">
               <Label htmlFor={`nfield-${field.key}`}>
@@ -285,6 +329,70 @@ export function NoteFormDialog({
               </div>
             )}
           </div>
+
+          {/* 原始数据与文档附件（保存后直接关联至当前笔记，无需跳转资料页重选） */}
+          {onPendingAttachmentsChange && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="flex items-center gap-1.5 text-sm font-medium">
+                  <Paperclip className="h-4 w-4 text-primary" />
+                  原始数据与文档附件
+                  {pendingAttachments.length > 0 && (
+                    <span className="text-xs text-muted-foreground font-normal">
+                      （已选 {pendingAttachments.length} 个，保存后自动关联本笔记）
+                    </span>
+                  )}
+                </Label>
+                <input
+                  ref={attachmentInputRef}
+                  type="file"
+                  multiple
+                  accept={NOTE_ATTACHMENT_ACCEPT}
+                  aria-label="添加原始数据或文档附件"
+                  className="hidden"
+                  onChange={handleAttachmentChange}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs gap-1.5"
+                  onClick={() => attachmentInputRef.current?.click()}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  添加附件
+                </Button>
+              </div>
+
+              {pendingAttachments.length > 0 ? (
+                <div className="space-y-1.5 rounded-lg border border-dashed border-border/80 bg-muted/20 p-2">
+                  {pendingAttachments.map((file, idx) => (
+                    <div
+                      key={`${file.name}-${file.size}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="min-w-0 truncate font-medium">{file.name}</span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-muted-foreground">{formatFileSize(file.size)}</span>
+                        <button
+                          type="button"
+                          aria-label={`移除附件 ${file.name}`}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => removePendingAttachment(idx)}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  可直接附加 CSV、TSV、XLSX、TXT、LOG、PDF、Word 等仪器读数与文档，保存时自动关联到本条笔记。
+                </p>
+              )}
+            </div>
+          )}
           {error && <p className="text-sm text-destructive">{error}</p>}
           <p className="text-xs text-muted-foreground">编辑中的内容会自动保存在本机，刷新或暂时断网后可恢复。</p>
           <div className="flex justify-end gap-2">

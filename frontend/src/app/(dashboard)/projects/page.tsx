@@ -47,6 +47,7 @@ export default function ProjectsPage() {
   const [error, setError] = useState("");
   const [nameError, setNameError] = useState("");
   const [pendingNotes, setPendingNotes] = useState<Note[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
   const feedback = useActionFeedback();
   const canCreateProject = user?.role === "super_admin";
 
@@ -83,6 +84,10 @@ export default function ProjectsPage() {
   }, [pendingNotes, projects]);
 
   const activeCount = useMemo(() => projects.filter((p) => p.status === "active").length, [projects]);
+  const archivedCount = projects.length - activeCount;
+  const visibleProjects = showArchived
+    ? projects
+    : projects.filter((p) => p.status === "active");
 
   const handleNameBlur = () => {
     if (!name.trim()) {
@@ -125,6 +130,15 @@ export default function ProjectsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">项目</h1>
           <p className="text-sm text-muted-foreground mt-1">管理你的实验课题、科研笔记与多模态数据分析</p>
+          {archivedCount > 0 && (
+            <button
+              type="button"
+              className="mt-2 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+              onClick={() => setShowArchived((value) => !value)}
+            >
+              {showArchived ? "隐藏归档项目" : `查看归档项目（${archivedCount}）`}
+            </button>
+          )}
         </div>
         {canCreateProject && (
           <Dialog open={open} onOpenChange={setOpen}>
@@ -182,8 +196,8 @@ export default function ProjectsPage() {
             <Layers className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs font-medium text-muted-foreground">课题总数</p>
-            <p className="text-xl font-bold tracking-tight text-foreground">{projectTotal}</p>
+            <p className="text-xs font-medium text-muted-foreground">在研课题</p>
+            <p className="text-xl font-bold tracking-tight text-foreground">{activeCount}</p>
           </div>
         </div>
 
@@ -201,9 +215,10 @@ export default function ProjectsPage() {
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
             <ClipboardCheck className="h-5 w-5" />
           </div>
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">待审批事项</p>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-muted-foreground">待我审批</p>
             <p className="text-xl font-bold tracking-tight text-foreground">{pendingNotes.length}</p>
+            <p className="text-[11px] text-muted-foreground">仅统计当前账号有审批权限的待审笔记</p>
           </div>
         </div>
       </div>
@@ -236,7 +251,7 @@ export default function ProjectsPage() {
             <ProjectCardSkeleton key={i} />
           ))}
         </div>
-      ) : projects.length === 0 ? (
+      ) : visibleProjects.length === 0 ? (
         <EmptyState
           icon={FolderOpen}
           title="暂无项目"
@@ -245,7 +260,7 @@ export default function ProjectsPage() {
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {projects.map((p) => (
+            {visibleProjects.map((p) => (
               <Card
                 key={p.id}
                 role="button"

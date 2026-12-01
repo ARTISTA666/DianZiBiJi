@@ -33,6 +33,82 @@ const emptyForm: NoteFormData = {
 };
 
 const NOTES_PER_PAGE = 10;
+const LAST_TEMPLATE_NONE = "__none__";
+const DEFAULT_FREEFORM_EXPERIMENT_TYPE = "通用实验";
+
+function projectTemplatePreferenceKey(projectId: number) {
+  return `eln.project-last-template:${projectId}`;
+}
+
+function resolveDefaultNoteTemplate(
+  templates: Template[],
+  projectNotes: Array<{ template_id?: number | null; experiment_type?: string | null }>,
+  project: { name?: string | null; description?: string | null } | null | undefined,
+  preferredTemplateRaw?: string | null,
+): { template?: Template; experimentType: string } {
+  // 1. 优先沿用本项目上一次保存笔记时使用的模板偏好（含主动选“不使用模板”）
+  if (preferredTemplateRaw === LAST_TEMPLATE_NONE) {
+    return { template: undefined, experimentType: DEFAULT_FREEFORM_EXPERIMENT_TYPE };
+  }
+  if (preferredTemplateRaw) {
+    const preferredId = Number(preferredTemplateRaw);
+    const preferred = templates.find((item) => item.id === preferredId);
+    if (preferred) {
+      return { template: preferred, experimentType: preferred.experiment_type };
+    }
+  }
+
+  // 2. 其次沿用当前项目已有笔记最近使用的有效模板
+  for (const note of projectNotes) {
+    if (note.template_id != null) {
+      const matched = templates.find((item) => item.id === note.template_id);
+      if (matched) {
+        return { template: matched, experimentType: matched.experiment_type };
+      }
+    }
+  }
+  for (const note of projectNotes) {
+    const noteType = note.experiment_type?.trim().toLowerCase();
+    if (!noteType) continue;
+    const matched = templates.find(
+      (item) =>
+        item.experiment_type.trim().toLowerCase() === noteType
+        || item.name.trim().toLowerCase() === noteType,
+    );
+    if (matched) {
+      return { template: matched, experimentType: matched.experiment_type };
+    }
+  }
+
+  // 3. 空项目按项目名称或描述关键词匹配最贴合的模板（例如含 PCR 的项目）
+  const projectText = `${project?.name || ""} ${project?.description || ""}`.toLowerCase();
+  if (projectText.trim()) {
+    let best: Template | undefined;
+    let bestScore = 0;
+    for (const template of templates) {
+      const tokens = [template.name, template.experiment_type]
+        .flatMap((text) => [text, ...text.split(/[\s/、，,|]+/)])
+        .map((token) => token.trim().toLowerCase())
+        .filter((token) => token.length >= 2);
+      let score = 0;
+      for (const token of new Set(tokens)) {
+        if (projectText.includes(token)) {
+          score = Math.max(score, token.length);
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = template;
+      }
+    }
+    if (best) {
+      return { template: best, experimentType: best.experiment_type };
+    }
+  }
+
+  // 4. 均未命中时不强行默认第一个模板，改用无模板与可编辑默认实验类型
+  return { template: undefined, experimentType: DEFAULT_FREEFORM_EXPERIMENT_TYPE };
+}
 
 // 审批流转操作成功后的反馈文案（纯前端提示，不影响后端行为）。
 const actionSuccessText: Record<string, string> = {
@@ -83,12 +159,15 @@ export default function ProjectNotesPage() {
   const [editingNote, setEditingNote] = useState<number | null>(null);
   const [form, setForm] = useState<NoteFormData>(emptyForm);
   const [pendingImages, setPendingImages] = useState<File[]>([]);
+  const [pendingAttachments, setPendingAttachments] = useState<File[]>([]);
 
   // Detail / versions / approvals
   const [detailNote, setDetailNote] = useState<NoteItem | null>(null);
   const [versions, setVersions] = useState<NoteVersion[]>([]);
   const [approvals, setApprovals] = useState<NoteApproval[]>([]);
   const [attachments, setAttachments] = useState<StoredFile[]>([]);
+  const [uploadingAttachments, setUploadingAttachments] = useState(false);
+  const [attachmentUploadError, setAttachmentUploadError] = useState("");
   const [comment, setComment] = useState("");
   const detailRequestEpoch = useRef(0);
 
@@ -115,11 +194,14 @@ export default function ProjectNotesPage() {
     setEditingNote(null);
     setForm(emptyForm);
     setPendingImages([]);
+    setPendingAttachments([]);
     setError("");
     setDetailNote(null);
     setVersions([]);
     setApprovals([]);
     setAttachments([]);
+    setUploadingAttachments(false);
+    setAttachmentUploadError("");
     setComment("");
     return () => {
       contextEpoch.current += 1;
@@ -207,10 +289,13 @@ export default function ProjectNotesPage() {
     setCurrentPage(0);
   };
 
-  const formForTemplate = (template: Template | undefined): NoteFormData => ({
+  const formForTemplate = (
+    template: Template | undefined,
+    fallbackExperimentType = DEFAULT_FREEFORM_EXPERIMENT_TYPE,
+  ): NoteFormData => ({
     ...emptyForm,
     template_id: template?.id ?? null,
-    experiment_type: template?.experiment_type ?? "",
+    experiment_type: template?.experiment_type ?? fallbackExperimentType,
     fixed_fields_json: Object.fromEntries(
       (template?.schema_json.fields ?? []).map((field) => [field.key, ""]),
     ),
@@ -224,6 +309,7 @@ export default function ProjectNotesPage() {
     setForm(emptyForm);
     setEditingNote(null);
     setPendingImages([]);
+    setPendingAttachments([]);
     setError("");
   };
 
@@ -232,12 +318,20 @@ export default function ProjectNotesPage() {
     savingActive.current = false;
     setSaving(false);
     formContext.current = contextKey;
-    setForm(formForTemplate(templates[0]));
+    let preferredTemplateRaw: string | null = null;
+    try {
+      preferredTemplateRaw = window.localStorage.getItem(projectTemplatePreferenceKey(projectId));
+    } catch {
+      // Ignore unavailable storage and fall back to project notes/metadata.
+    }
+    const resolved = resolveDefaultNoteTemplate(templates, notes, selectedProject, preferredTemplateRaw);
+    setForm(formForTemplate(resolved.template, resolved.experimentType));
     setEditingNote(null);
     setPendingImages([]);
+    setPendingAttachments([]);
     setError("");
     setDialogOpen(true);
-  }, [templates, contextKey]);
+  }, [templates, notes, selectedProject, projectId, contextKey]);
 
   const openEdit = async (note: NoteItem) => {
     if (!token) return;
@@ -260,6 +354,7 @@ export default function ProjectNotesPage() {
       setDetailNote(null);
       setEditingNote(note.id);
       setPendingImages([]);
+      setPendingAttachments([]);
       setForm({
         title: note.title,
         experiment_type: note.experiment_type,
@@ -311,22 +406,61 @@ export default function ProjectNotesPage() {
           // The server identity is retained even when local drafts are unavailable.
         }
       }
+      try {
+        window.localStorage.setItem(
+          projectTemplatePreferenceKey(projectId),
+          form.template_id ? String(form.template_id) : LAST_TEMPLATE_NONE,
+        );
+      } catch {
+        // Template preference persistence is best effort.
+      }
       fetchNotes();
 
       // Retain only failed attachments so a retry cannot duplicate successful uploads.
       const uploadedImageCount = pendingImages.length;
-      if (uploadedImageCount > 0 && targetNoteId) {
+      const uploadedAttachmentCount = pendingAttachments.length;
+      const queuedUploads = [
+        ...pendingImages.map((file) => ({ kind: "image" as const, file })),
+        ...pendingAttachments.map((file) => ({ kind: "attachment" as const, file })),
+      ];
+      if (queuedUploads.length > 0 && targetNoteId) {
         const uploads = await Promise.allSettled(
-          pendingImages.map((imgFile) =>
-            uploadFile(token, projectId, imgFile, targetNoteId, "note_attachment")
+          queuedUploads.map(({ file }) =>
+            uploadFile(token, projectId, file, targetNoteId, "note_attachment")
           )
         );
         if (!isCurrent()) return;
-        const successful = new Set(pendingImages.filter((_, index) => uploads[index].status === "fulfilled"));
-        setPendingImages((current) => current.filter((file) => !successful.has(file)));
-        const failed = uploads.filter((result) => result.status === "rejected");
-        if (failed.length > 0) {
-          throw new Error(`笔记已保存，${failed.length} 张图片上传失败；再次保存仅重试失败图片。${getErrorMessage(failed[0].reason, "图片上传失败")}`);
+        const successfulImages = new Set(
+          queuedUploads
+            .filter((item, index) => item.kind === "image" && uploads[index].status === "fulfilled")
+            .map((item) => item.file),
+        );
+        const successfulAttachments = new Set(
+          queuedUploads
+            .filter((item, index) => item.kind === "attachment" && uploads[index].status === "fulfilled")
+            .map((item) => item.file),
+        );
+        setPendingImages((current) => current.filter((file) => !successfulImages.has(file)));
+        setPendingAttachments((current) => current.filter((file) => !successfulAttachments.has(file)));
+        if (successfulImages.size > 0 || successfulAttachments.size > 0) {
+          useProjectStore.getState().invalidateCache?.();
+        }
+        const failedImages = uploads.filter(
+          (result, index) => queuedUploads[index].kind === "image" && result.status === "rejected",
+        );
+        const failedAttachments = uploads.filter(
+          (result, index) => queuedUploads[index].kind === "attachment" && result.status === "rejected",
+        );
+        const firstFailed = [...failedImages, ...failedAttachments][0];
+        if (firstFailed && firstFailed.status === "rejected") {
+          const failureParts: string[] = [];
+          if (failedImages.length > 0) failureParts.push(`${failedImages.length} 张图片`);
+          if (failedAttachments.length > 0) failureParts.push(`${failedAttachments.length} 个附件`);
+          const reason = getErrorMessage(
+            firstFailed.reason,
+            failedImages.length > 0 && failedAttachments.length === 0 ? "图片上传失败" : "附件上传失败",
+          );
+          throw new Error(`笔记已保存，${failureParts.join("、")}上传失败；再次保存仅重试失败文件。${reason}`);
         }
       }
 
@@ -339,9 +473,12 @@ export default function ProjectNotesPage() {
       setDialogOpen(false);
       resetForm();
       fetchNotes();
+      const uploadedParts: string[] = [];
+      if (uploadedImageCount > 0) uploadedParts.push(`${uploadedImageCount} 张图片`);
+      if (uploadedAttachmentCount > 0) uploadedParts.push(`${uploadedAttachmentCount} 个附件`);
       feedback.success(
-        uploadedImageCount > 0
-          ? `笔记已保存，已成功上传 ${uploadedImageCount} 张图片`
+        uploadedParts.length > 0
+          ? `笔记已保存，已成功上传 ${uploadedParts.join("、")}`
           : "笔记已保存"
       );
     } catch (e) {
@@ -390,6 +527,8 @@ export default function ProjectNotesPage() {
     setVersions([]);
     setApprovals([]);
     setAttachments([]);
+    setUploadingAttachments(false);
+    setAttachmentUploadError("");
     setError("");
     if (token) {
       try {
@@ -406,6 +545,51 @@ export default function ProjectNotesPage() {
         if (requestEpoch === detailRequestEpoch.current) {
           setError(getErrorMessage(e, "笔记详情加载失败"));
         }
+      }
+    }
+  };
+
+  const handleDetailUploadAttachments = async (noteId: number, files: File[]) => {
+    if (!token || !canWrite || files.length === 0 || uploadingAttachments) return;
+    const isCurrent = contextGuard();
+    const requestEpoch = detailRequestEpoch.current;
+    if (!isCurrent()) return;
+    setUploadingAttachments(true);
+    setAttachmentUploadError("");
+    try {
+      const results = await Promise.allSettled(
+        files.map((file) => uploadFile(token, projectId, file, noteId, "note_attachment")),
+      );
+      if (!isCurrent() || requestEpoch !== detailRequestEpoch.current) return;
+      const succeeded = results.filter((item) => item.status === "fulfilled").length;
+      const failed = results
+        .map((result, index) => ({ result, file: files[index] }))
+        .filter((item): item is { result: PromiseRejectedResult; file: File } => item.result.status === "rejected");
+      if (succeeded > 0) {
+        useProjectStore.getState().invalidateCache?.();
+        try {
+          const refreshed = await getNoteFiles(token, noteId);
+          if (isCurrent() && requestEpoch === detailRequestEpoch.current) {
+            setAttachments(refreshed);
+          }
+        } catch {
+          // Upload already succeeded on the server; preserve success feedback even if refresh fails.
+        }
+      }
+      if (failed.length > 0) {
+        const names = failed.map((item) => item.file.name).join("、");
+        const reason = getErrorMessage(failed[0].result.reason, "请重试");
+        setAttachmentUploadError(
+          succeeded > 0
+            ? `已上传 ${succeeded} 个附件，以下文件失败（${names}）：${reason}`
+            : `上传附件失败（${names}）：${reason}`,
+        );
+      } else if (succeeded > 0) {
+        feedback.success(`已为当前笔记上传 ${succeeded} 个附件`);
+      }
+    } finally {
+      if (isCurrent() && requestEpoch === detailRequestEpoch.current) {
+        setUploadingAttachments(false);
       }
     }
   };
@@ -477,6 +661,8 @@ export default function ProjectNotesPage() {
         error={error}
         pendingImages={pendingImages}
         onPendingImagesChange={setPendingImages}
+        pendingAttachments={pendingAttachments}
+        onPendingAttachmentsChange={setPendingAttachments}
       />
 
       {/* 详情 Dialog */}
@@ -489,6 +675,8 @@ export default function ProjectNotesPage() {
             setVersions([]);
             setApprovals([]);
             setAttachments([]);
+            setUploadingAttachments(false);
+            setAttachmentUploadError("");
           }
         }}
         note={detailNote}
@@ -503,6 +691,9 @@ export default function ProjectNotesPage() {
         members={members}
         canReview={canReview}
         canWrite={canWrite}
+        onUploadAttachments={handleDetailUploadAttachments}
+        uploadingAttachments={uploadingAttachments}
+        attachmentUploadError={attachmentUploadError}
       />
 
       {ConfirmDialog}

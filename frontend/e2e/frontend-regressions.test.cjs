@@ -543,3 +543,137 @@ for (const change of ['project', 'identity']) {
     assert.deepEqual(f.requests.map(r => r.file.name), ['A.txt', 'C.txt']);
   });
 }
+
+test('R17: new note infers template from project notes/name/preference instead of always defaulting to PCR', async () => {
+  const templates = [
+    { id: 1, name: 'PCR', experiment_type: 'PCR', schema_json: { fields: [] } },
+    { id: 2, name: '环境传感器多点校准记录', experiment_type: '温湿度校准', schema_json: { fields: [] } },
+  ];
+  const createFixture = (selectedProject, notes) => {
+    const { storage } = globals(), h = hooks();
+    const state = {
+      token: 'session', user: { id: 1, role: 'member' },
+      members: [{ user_id: 1, can_read: true, can_write: true, can_review: false, can_manage: false }],
+      selectedProjectId: selectedProject.id, selectedProject, notes, notesTotal: notes.length, templates, busy: false,
+      loadNotesPaginated: async () => {}, createNote: async () => ({ id: 55 }), updateNote: async () => ({}),
+      invalidateCache() {},
+    };
+    const useAuthStore = selector => selector(state); useAuthStore.getState = () => state;
+    const useProjectStore = selector => selector(state); useProjectStore.getState = () => state;
+    const page = loadSource('app/(dashboard)/projects/[id]/page.tsx', spec =>
+      spec === 'react' ? h.react : spec === 'next/navigation' ? { useParams: () => ({ id: String(selectedProject.id) }) } :
+      spec === '@/stores' ? { useAuthStore, useProjectStore } : spec === '@/lib/api' ? { uploadFile: async () => ({}) } :
+      spec === '@/lib/utils' ? utilityMock : spec === '@/hooks/use-confirm-dialog' ? { useConfirmDialog: () => ({ confirm() {}, ConfirmDialog: null }) } :
+      spec === '@/hooks/use-action-feedback' ? { useActionFeedback: () => ({ success() {} }) } : baseMock(spec)).default;
+    let tree = h.render(page);
+    const openNew = () => { find(tree, e => e.type === 'NoteFilters').props.onNewNote(); tree = h.render(page); return find(tree, e => e.type === 'NoteFormDialog').props; };
+    return { openNew, storage, render: () => { tree = h.render(page); return find(tree, e => e.type === 'NoteFormDialog').props; } };
+  };
+
+  // 1. 已有笔记使用温湿度模板的项目不再默认 PCR
+  const calibrated = createFixture({ id: 3, name: '温湿度演示项目' }, [{ id: 10, template_id: 2, experiment_type: '温湿度校准' }]);
+  const calibratedForm = calibrated.openNew();
+  assert.equal(calibratedForm.form.template_id, 2);
+  assert.equal(calibratedForm.form.experiment_type, '温湿度校准');
+
+  // 2. 无历史笔记的通用空项目不硬塞 PCR，默认无模板且提供“通用实验”
+  const generic = createFixture({ id: 4, name: '材料烧结验证' }, []);
+  const genericForm = generic.openNew();
+  assert.equal(genericForm.form.template_id, null);
+  assert.equal(genericForm.form.experiment_type, '通用实验');
+  genericForm.onFormChange({ ...genericForm.form, title: '首次烧结' });
+  await generic.render().onSave({ preventDefault() {} });
+  assert.equal(generic.storage.get('eln.project-last-template:4'), '__none__');
+
+  // 3. 空项目名称匹配 PCR 关键词时仍自动选中 PCR（兼容 E2E）
+  const pcr = createFixture({ id: 5, name: '用户验收-PCR 优化' }, []);
+  const pcrForm = pcr.openNew();
+  assert.equal(pcrForm.form.template_id, 1);
+  assert.equal(pcrForm.form.experiment_type, 'PCR');
+});
+
+test('R18: note form uploads non-image attachments with partial retry and detail dialog uploads directly', async () => {
+  globals(); const h = hooks();
+  let createCount = 0, invalidated = 0;
+  const uploads = [];
+  const noteFiles = [];
+  const state = {
+    token: 'session', user: { id: 1, role: 'member' },
+    members: [{ user_id: 1, can_read: true, can_write: true, can_review: false, can_manage: false }],
+    selectedProjectId: 2, selectedProject: { id: 2, name: '温湿度项目' },
+    notes: [], notesTotal: 0, templates: [], busy: false,
+    loadNotesPaginated: async () => {}, createNote: async () => ({ id: ++createCount }), updateNote: async () => ({}),
+    invalidateCache: () => { invalidated++; },
+  };
+  const useAuthStore = selector => selector(state); useAuthStore.getState = () => state;
+  const useProjectStore = selector => selector(state); useProjectStore.getState = () => state;
+  const page = loadSource('app/(dashboard)/projects/[id]/page.tsx', spec =>
+    spec === 'react' ? h.react : spec === 'next/navigation' ? { useParams: () => ({ id: '2' }) } :
+    spec === '@/stores' ? { useAuthStore, useProjectStore } : spec === '@/lib/api' ? {
+      uploadFile: async (_, __, file, noteId, category) => {
+        uploads.push({ name: file.name, noteId, category });
+        if (file.name === 'bad.xlsx' && uploads.filter(x => x.name === 'bad.xlsx').length === 1) throw new Error('disk full');
+        const created = { id: uploads.length, project_id: 2, note_id: noteId, original_filename: file.name, mime_type: 'text/csv', file_category: category, file_size: 42, status: 'uploaded' };
+        noteFiles.push(created);
+        return created;
+      },
+      getNoteVersions: async () => [],
+      getNoteApprovals: async () => [],
+      getNoteFiles: async () => [...noteFiles],
+    } : spec === '@/lib/utils' ? utilityMock : spec === '@/hooks/use-confirm-dialog' ? { useConfirmDialog: () => ({ confirm() {}, ConfirmDialog: null }) } :
+    spec === '@/hooks/use-action-feedback' ? { useActionFeedback: () => ({ success() {} }) } : baseMock(spec)).default;
+
+  let tree = h.render(page);
+  find(tree, e => e.type === 'NoteFilters').props.onNewNote(); tree = h.render(page);
+  let form = find(tree, e => e.type === 'NoteFormDialog').props;
+  form.onFormChange({ ...form.form, title: 'TH-03 原始记录' });
+  form.onPendingAttachmentsChange([{ name: 'raw.csv', size: 120 }, { name: 'bad.xlsx', size: 300 }]);
+  tree = h.render(page);
+  await find(tree, e => e.type === 'NoteFormDialog').props.onSave({ preventDefault() {} }); tree = h.render(page);
+  form = find(tree, e => e.type === 'NoteFormDialog').props;
+  assert.equal(form.editingNote, 1);
+  assert.deepEqual(form.pendingAttachments.map(f => f.name), ['bad.xlsx']);
+  assert.match(form.error, /disk full/);
+  await form.onSave({ preventDefault() {} }); tree = h.render(page);
+  assert.equal(createCount, 1);
+  assert.deepEqual(uploads.map(u => [u.name, u.noteId, u.category]), [
+    ['raw.csv', 1, 'note_attachment'],
+    ['bad.xlsx', 1, 'note_attachment'],
+    ['bad.xlsx', 1, 'note_attachment'],
+  ]);
+
+  // 详情页直传原始附件
+  await find(tree, e => e.type === 'NoteListSection').props.onSelectNote({
+    id: 1, template_id: null, title: 'TH-03 原始记录', experiment_type: '温湿度校准', experiment_date: '2026-12-01', status: 'submitted', created_at: '', updated_at: '',
+  });
+  tree = h.render(page);
+  const detail = find(tree, e => e.type === 'NoteDetailDialog').props;
+  await detail.onUploadAttachments(1, [{ name: 'retest.csv', size: 64 }]);
+  tree = h.render(page);
+  const refreshedDetail = find(tree, e => e.type === 'NoteDetailDialog').props;
+  assert.ok(refreshedDetail.attachments.some(f => f.original_filename === 'retest.csv'));
+  assert.ok(invalidated >= 2);
+});
+
+test('R19: UploadSection preselects initialNoteId from note detail link without overriding manual changes', () => {
+  globals(); const h = hooks();
+  const knowledge = loadSource('lib/knowledge-files.ts', baseMock);
+  const Component = loadSource('app/(dashboard)/projects/[id]/data/upload-section.tsx', spec =>
+    spec === 'react' ? h.react : spec === '@/lib/utils' ? utilityMock : spec === '@/lib/knowledge-files' ? knowledge : baseMock(spec)).UploadSection;
+  const props = {
+    projectId: 3, token: 'session', initialNoteId: '7',
+    notes: [], onStart() {}, onUploaded() {}, onError() {},
+  };
+  let tree = h.render(() => Component(props));
+  assert.equal(find(tree, e => e.type === 'Select' && e.props.value === '').props.value, '');
+  props.notes = [{ id: 7, title: 'TH-03 复测' }, { id: 8, title: '其他笔记' }];
+  tree = h.render(() => Component(props));
+  tree = h.render(() => Component(props));
+  assert.ok(find(tree, e => e.type === 'Select' && e.props.value === '7'));
+  // 手动切换为知识文档后，即使 notes 数组刷新也不会被重置回 note_attachment
+  find(tree, e => e.type === 'Select' && e.props.value === 'note_attachment').props.onValueChange('knowledge_document');
+  props.notes = [...props.notes];
+  tree = h.render(() => Component(props));
+  tree = h.render(() => Component(props));
+  assert.ok(find(tree, e => e.type === 'Select' && e.props.value === 'knowledge_document'));
+});

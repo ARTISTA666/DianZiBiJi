@@ -49,6 +49,7 @@ export default function DataPage() {
   const ocrRequestEpoch = useRef(0);
   const [error, setError] = useState("");
   const [currentPage, setCurrentPage] = useState(0);
+  const [initialNoteId, setInitialNoteId] = useState("");
   const feedback = useActionFeedback();
   const { confirm, ConfirmDialog } = useConfirmDialog();
   const membership = members.find((member) => member.user_id === user?.id);
@@ -67,6 +68,12 @@ export default function DataPage() {
   useEffect(() => {
     if (token) loadDataTabData(token, projectId);
   }, [token, projectId, loadDataTabData]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search || "").get("note_id")?.trim() || "";
+    setInitialNoteId(/^\d+$/.test(raw) ? raw : "");
+  }, [projectId]);
 
   // OCR dialog
   const [ocrFile, setOcrFile] = useState<(typeof files)[0] | null>(null);
@@ -247,6 +254,7 @@ export default function DataPage() {
             feedback.error(msg);
           }}
           notes={notes}
+          initialNoteId={initialNoteId}
         />
       )}
 
