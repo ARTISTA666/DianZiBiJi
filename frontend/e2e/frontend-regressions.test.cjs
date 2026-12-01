@@ -754,3 +754,36 @@ test('R22: DataPage loads full project notes for linkage and links back to note 
   assert.ok(link);
   assert.ok(JSON.stringify(link).includes('第15条老笔记'));
 });
+
+test('R23: ApprovalsPage uses silent refresh so approving a note does not flash skeleton', async () => {
+  globals(); const h = hooks();
+  const refreshCalls = [];
+  const note = { id: 5, project_id: 2, owner_user_id: 2, template_id: null, title: 'Batch-A', experiment_type: '薄膜退火', experiment_date: '2026-12-01', status: 'submitted', created_at: '', updated_at: '' };
+  const state = {
+    token: 'session',
+    pendingNotes: [note],
+    files: [],
+    filesComplete: true,
+    members: [],
+    templates: [],
+    busy: false,
+    approveNote: async () => {},
+    returnNote: async () => {},
+    reviewFile: async () => ({ knowledge_sync_status: 'pending_sync' }),
+    loadBaseProjectData: async (token, projectId, options) => {
+      refreshCalls.push({ token, projectId, options });
+    },
+  };
+  const useProjectStore = selector => selector(state); useProjectStore.getState = () => state;
+  const page = loadSource('app/(dashboard)/projects/[id]/approvals/page.tsx', spec =>
+    spec === 'react' ? h.react : spec === 'next/navigation' ? { useParams: () => ({ id: '2' }), useRouter: () => ({ push() {} }) } :
+    spec === '@/stores' ? { useAuthStore: selector => selector(state), useProjectStore } :
+    spec === '@/lib/api' ? { getNoteVersions: async () => [{ id: 1, content_json: { text: '正文' }, fixed_fields_json: {}, created_at: '2026-12-01T00:00:00Z' }] } :
+    spec === '@/lib/utils' ? utilityMock : spec === '@/components/constants' ? { statusText: { submitted: '待审核' } } :
+    spec === '@/hooks/use-action-feedback' ? { useActionFeedback: () => ({ success() {}, error() {} }) } : baseMock(spec)).default;
+  const tree = h.render(page);
+  const card = find(tree, e => e.props?.note?.id === 5);
+  assert.ok(card);
+  await card.props.onAction(5, 'approve');
+  assert.deepEqual(refreshCalls, [{ token: 'session', projectId: 2, options: { silent: true } }]);
+});

@@ -30,6 +30,7 @@ interface ApprovalCardProps {
   members: ProjectMember[];
   templates: Template[];
   comment: string;
+  submitting: boolean;
   onCommentChange: (value: string) => void;
   onAction: (noteId: number, action: "approve" | "return") => void;
 }
@@ -37,11 +38,12 @@ interface ApprovalCardProps {
 interface FileApprovalCardProps {
   file: StoredFile;
   comment: string;
+  submitting: boolean;
   onCommentChange: (value: string) => void;
   onAction: (fileId: number, action: "approve" | "reject") => void;
 }
 
-function FileApprovalCard({ file, comment, onCommentChange, onAction }: FileApprovalCardProps) {
+function FileApprovalCard({ file, comment, submitting, onCommentChange, onAction }: FileApprovalCardProps) {
   return (
     <Card data-testid={`approval-file-${file.id}`} className="border-border/75 shadow-card hover:border-primary/40 transition-all">
       <CardHeader className="pb-3">
@@ -65,15 +67,16 @@ function FileApprovalCard({ file, comment, onCommentChange, onAction }: FileAppr
           <Textarea
             placeholder="填写审核意见（可选）"
             value={comment}
+            disabled={submitting}
             onChange={(event) => onCommentChange(event.target.value)}
             rows={2}
             className="text-xs"
           />
           <div className="flex gap-2">
-            <Button size="sm" variant="success" onClick={() => onAction(file.id, "approve")} className="shadow-subtle">
+            <Button size="sm" variant="success" disabled={submitting} isLoading={submitting} onClick={() => onAction(file.id, "approve")} className="shadow-subtle">
               <CheckCircle className="mr-1 h-3.5 w-3.5" />通过
             </Button>
-            <Button size="sm" variant="destructive" onClick={() => onAction(file.id, "reject")} className="shadow-subtle">
+            <Button size="sm" variant="destructive" disabled={submitting} onClick={() => onAction(file.id, "reject")} className="shadow-subtle">
               <XCircle className="mr-1 h-3.5 w-3.5" />拒绝
             </Button>
           </div>
@@ -83,7 +86,7 @@ function FileApprovalCard({ file, comment, onCommentChange, onAction }: FileAppr
   );
 }
 
-function ApprovalCard({ token, note, members, templates, comment, onCommentChange, onAction }: ApprovalCardProps) {
+function ApprovalCard({ token, note, members, templates, comment, submitting, onCommentChange, onAction }: ApprovalCardProps) {
   const [previewText, setPreviewText] = useState("");
   const [fixedFields, setFixedFields] = useState<Record<string, string>>({});
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
@@ -192,15 +195,16 @@ function ApprovalCard({ token, note, members, templates, comment, onCommentChang
           <Textarea
             placeholder="填写审核意见（退回时建议填写修改指导）"
             value={comment}
+            disabled={submitting}
             onChange={(e) => onCommentChange(e.target.value)}
             rows={2}
             className="text-xs"
           />
           <div className="flex gap-2">
-            <Button size="sm" variant="success" disabled={previewLoading || !!previewError} onClick={() => onAction(note.id, "approve")} className="shadow-subtle">
+            <Button size="sm" variant="success" disabled={submitting || previewLoading || !!previewError} isLoading={submitting} onClick={() => onAction(note.id, "approve")} className="shadow-subtle">
               <CheckCircle className="mr-1 h-3.5 w-3.5" />通过
             </Button>
-            <Button size="sm" variant="destructive" disabled={previewLoading || !!previewError} onClick={() => onAction(note.id, "return")} className="shadow-subtle">
+            <Button size="sm" variant="destructive" disabled={submitting || previewLoading || !!previewError} onClick={() => onAction(note.id, "return")} className="shadow-subtle">
               <XCircle className="mr-1 h-3.5 w-3.5" />退回
             </Button>
           </div>
@@ -224,6 +228,8 @@ export default function ApprovalsPage() {
   const reviewFile = useProjectStore((s) => s.reviewFile);
   const [comment, setComment] = useState<Record<number, string>>({});
   const [fileComment, setFileComment] = useState<Record<number, string>>({});
+  const [busyNoteIds, setBusyNoteIds] = useState<Record<number, boolean>>({});
+  const [busyFileIds, setBusyFileIds] = useState<Record<number, boolean>>({});
   const [error, setError] = useState("");
   const b = useProjectStore((s) => s.busy);
   const feedback = useActionFeedback();
@@ -237,26 +243,34 @@ export default function ApprovalsPage() {
   };
 
   const handleAction = async (noteId: number, action: "approve" | "return") => {
-    if (!token) return;
+    if (!token || busyNoteIds[noteId]) return;
     // 退回时缺少意见仅给软提示，不阻断提交，后端行为保持不变。
     if (action === "return" && !(comment[noteId] || "").trim()) {
       toast.info("建议填写退回原因，帮助记录人快速定位修订点");
     }
+    setBusyNoteIds((current) => ({ ...current, [noteId]: true }));
     try {
       const fn = action === "approve" ? useProjectStore.getState().approveNote : useProjectStore.getState().returnNote;
       await fn(token, noteId, comment[noteId] || "");
       setComment((c) => { const n = { ...c }; delete n[noteId]; return n; });
-      loadBaseProjectData(token, projectId);
+      await loadBaseProjectData(token, projectId, { silent: true });
       feedback.success(action === "approve" ? "已通过" : "已退回");
     } catch (e) {
       const msg = getErrorMessage(e, "操作失败");
       handleError(msg);
       feedback.error(msg);
+    } finally {
+      setBusyNoteIds((current) => {
+        const next = { ...current };
+        delete next[noteId];
+        return next;
+      });
     }
   };
 
   const handleFileAction = async (fileId: number, action: "approve" | "reject") => {
-    if (!token) return;
+    if (!token || busyFileIds[fileId]) return;
+    setBusyFileIds((current) => ({ ...current, [fileId]: true }));
     try {
       const reviewed = await reviewFile(token, fileId, action, fileComment[fileId] || "");
       setFileComment((current) => {
@@ -264,7 +278,7 @@ export default function ApprovalsPage() {
         delete next[fileId];
         return next;
       });
-      loadBaseProjectData(token, projectId);
+      await loadBaseProjectData(token, projectId, { silent: true });
       feedback.success(action === "approve" ? "资料已通过" : "资料已拒绝");
       if (action === "approve" && reviewed.knowledge_sync_status === "failed") {
         const message = `资料已通过审核，知识库同步失败；请进入资料页重试。${reviewed.knowledge_sync_message || ""}`;
@@ -275,6 +289,12 @@ export default function ApprovalsPage() {
       const msg = getErrorMessage(e, "资料审核失败");
       handleError(msg);
       feedback.error(msg);
+    } finally {
+      setBusyFileIds((current) => {
+        const next = { ...current };
+        delete next[fileId];
+        return next;
+      });
     }
   };
 
@@ -317,6 +337,7 @@ export default function ApprovalsPage() {
           members={members}
           templates={templates}
           comment={comment[note.id] || ""}
+          submitting={Boolean(busyNoteIds[note.id])}
           onCommentChange={(value) => setComment((c) => ({ ...c, [note.id]: value }))}
           onAction={handleAction}
         />
@@ -326,6 +347,7 @@ export default function ApprovalsPage() {
           key={file.id}
           file={file}
           comment={fileComment[file.id] || ""}
+          submitting={Boolean(busyFileIds[file.id])}
           onCommentChange={(value) => setFileComment((current) => ({ ...current, [file.id]: value }))}
           onAction={handleFileAction}
         />

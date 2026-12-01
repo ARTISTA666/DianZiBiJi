@@ -54,7 +54,7 @@ interface TabCacheState {
 interface CrossSliceActions extends TabCacheState {
   projectDataErrors: string[];
   /** Load base data shared across all tabs (members, notes, files, pending approvals). */
-  loadBaseProjectData: (token: string, projectId: number) => Promise<void>;
+  loadBaseProjectData: (token: string, projectId: number, options?: { silent?: boolean }) => Promise<void>;
   /** Load tab-specific data (templates, RAG, KG, experiments, etc.). */
   loadTabProjectData: (token: string, projectId: number) => Promise<void>;
   /** Load all project data (base + tab). Used for full refresh. */
@@ -155,11 +155,16 @@ export const useProjectStore = create<ProjectStoreState>()((set, get, store) => 
     });
   },
 
-  loadBaseProjectData: async (token, projectId) => {
+  loadBaseProjectData: async (token, projectId, options) => {
     if (get().selectedProjectId !== projectId) return;
+    const silent = options?.silent === true;
     const sessionEpoch = epochs.session;
     const requestEpoch = ++epochs.projectData;
-    set({ busy: true, projectDataErrors: [] });
+    if (!silent) {
+      set({ busy: true, projectDataErrors: [] });
+    } else {
+      set({ projectDataErrors: [] });
+    }
     try {
       const results = await Promise.allSettled([
         getProjectMembers(token, projectId),
@@ -199,9 +204,9 @@ export const useProjectStore = create<ProjectStoreState>()((set, get, store) => 
       });
     } finally {
       if (
-        isCurrentSessionRequest(sessionEpoch)
-        &&
-        requestEpoch === epochs.projectData
+        !silent
+        && isCurrentSessionRequest(sessionEpoch)
+        && requestEpoch === epochs.projectData
         && get().selectedProjectId === projectId
       ) {
         set({ busy: false });

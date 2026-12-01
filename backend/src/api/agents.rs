@@ -34,6 +34,8 @@ const AGENT_COLUMNS: &str = r#"
 const PROMPT_VERSION: &str = "agent-v10-evidence-ledger";
 const MAX_AGENT_CONTEXT_CHARS: usize = 18_000;
 const MAX_AGENT_FILE_PREVIEW_CHARS: usize = 600;
+const MAX_AGENT_NOTE_FIELD_CHARS: usize = 1_200;
+const MAX_AGENT_NOTE_FIELDS: usize = 8;
 const MAX_AGENT_SOURCE_FILES: usize = 12;
 const MAX_AGENT_FILE_CANDIDATES: i64 = 48;
 const AGENT_GENERATION_MAX_TOKENS: u32 = 2_200;
@@ -713,9 +715,9 @@ fn source_context(
                 inline_text(&note.experiment_type),
                 display_date(note.experiment_date, "未填日期")
             ));
-            // 输出所有字段以便 LLM 识别异常值
-            append_json_fields(&mut lines, &note.fixed_fields_json, 4);
-            append_json_fields(&mut lines, &note.content_json, 4);
+            // 输出结构化字段与正文以便 LLM 识别异常值
+            append_json_fields(&mut lines, &note.fixed_fields_json, MAX_AGENT_NOTE_FIELDS);
+            append_json_fields(&mut lines, &note.content_json, MAX_AGENT_NOTE_FIELDS);
         }
         lines.push(String::new());
         lines.push("### 知识图谱依据".to_owned());
@@ -786,8 +788,8 @@ fn source_context(
             inline_text(&note.experiment_type),
             display_date(note.experiment_date, "未填日期")
         ));
-        append_json_fields(&mut lines, &note.fixed_fields_json, 4);
-        append_json_fields(&mut lines, &note.content_json, 4);
+        append_json_fields(&mut lines, &note.fixed_fields_json, MAX_AGENT_NOTE_FIELDS);
+        append_json_fields(&mut lines, &note.content_json, MAX_AGENT_NOTE_FIELDS);
     }
     lines.push(String::new());
     lines.push("### 资料来源".to_owned());
@@ -895,10 +897,14 @@ fn display_date(value: Option<NaiveDate>, fallback: &str) -> String {
 }
 
 fn short_value(value: &Value) -> String {
-    inline_text(display_value(value).trim())
-        .chars()
-        .take(180)
-        .collect()
+    let text = inline_text(display_value(value).trim());
+    let mut chars = text.chars();
+    let preview: String = chars.by_ref().take(MAX_AGENT_NOTE_FIELD_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{preview}…")
+    } else {
+        preview
+    }
 }
 
 fn display_value(value: &Value) -> String {
@@ -1840,5 +1846,20 @@ mod tests {
             assert_eq!(status, StatusCode::OK);
             assert_eq!(history[0]["id"], generated["id"]);
         }
+    }
+
+    #[test]
+    fn test_short_value_preserves_normal_long_note_and_marks_truncation() {
+        let medium = "后续工艺锁定 100℃ 退火 20 分钟。".repeat(20);
+        assert!(medium.chars().count() > 180);
+        assert_eq!(short_value(&json!(medium)), medium);
+
+        let oversized = "字".repeat(super::MAX_AGENT_NOTE_FIELD_CHARS + 50);
+        let truncated = short_value(&json!(oversized));
+        assert!(truncated.ends_with('…'));
+        assert_eq!(
+            truncated.chars().count(),
+            super::MAX_AGENT_NOTE_FIELD_CHARS + 1
+        );
     }
 }
