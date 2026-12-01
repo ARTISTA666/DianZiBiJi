@@ -22,7 +22,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { statusText } from "@/components/constants";
-import { fileDownloadUrl, type NoteVersion, type NoteApproval, type ProjectMember, type StoredFile } from "@/lib/api";
+import {
+  fileDownloadUrl,
+  type NoteVersion,
+  type NoteApproval,
+  type ProjectMember,
+  type StoredFile,
+  type Template,
+} from "@/lib/api";
 import { NOTE_ATTACHMENT_ACCEPT } from "@/lib/knowledge-files";
 import { ImageCarousel, type CarouselImage } from "@/components/image-carousel";
 import { FileDownloadButton } from "@/components/file-download-button";
@@ -51,6 +58,7 @@ interface NoteDetailDialogProps {
   approvals: NoteApproval[];
   attachments: StoredFile[];
   members: ProjectMember[];
+  templates?: Template[];
   canReview?: boolean;
   canWrite?: boolean;
   onUploadAttachments?: (noteId: number, files: File[]) => void | Promise<void>;
@@ -76,6 +84,7 @@ export function NoteDetailDialog({
   approvals,
   attachments,
   members,
+  templates = [],
   canReview = false,
   canWrite = false,
   onUploadAttachments,
@@ -173,6 +182,45 @@ export function NoteDetailDialog({
     [attachments]
   );
 
+  // 解析最新版本的结构化模板字段（优先用模板 schema 里的中文标签与字段顺序）
+  const noteTemplateId = note?.template_id ?? null;
+  const structuredFields = useMemo(() => {
+    const fixed = versions[0]?.fixed_fields_json;
+    if (!fixed || typeof fixed !== "object") return [];
+    const matchedTemplate = noteTemplateId != null
+      ? templates.find((item) => item.id === noteTemplateId)
+      : undefined;
+    const rows: Array<{ key: string; label: string; value: string }> = [];
+    const seen = new Set<string>();
+    for (const field of matchedTemplate?.schema_json.fields ?? []) {
+      const raw = fixed[field.key];
+      const text = typeof raw === "string" ? raw.trim() : raw != null ? String(raw).trim() : "";
+      if (text) {
+        rows.push({ key: field.key, label: field.label || field.key, value: text });
+      }
+      seen.add(field.key);
+    }
+    for (const [key, raw] of Object.entries(fixed)) {
+      if (seen.has(key)) continue;
+      const text = typeof raw === "string" ? raw.trim() : raw != null ? String(raw).trim() : "";
+      if (text) {
+        rows.push({ key, label: key, value: text });
+      }
+    }
+    return rows;
+  }, [versions, noteTemplateId, templates]);
+
+  const latestBodyText = useMemo(() => {
+    if (versions.length === 0) return "";
+    const contentJson = versions[0].content_json;
+    if (typeof contentJson?.text === "string") return contentJson.text;
+    if (typeof contentJson?.content === "string") return contentJson.content;
+    if (contentJson && Object.keys(contentJson).length > 0) {
+      return JSON.stringify(contentJson, null, 2);
+    }
+    return "";
+  }, [versions]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {note && (
@@ -224,14 +272,25 @@ export function NoteDetailDialog({
             )}
 
             {versions.length > 0 && (
-              <div className="rounded-md border p-3">
-                <p className="text-sm font-medium mb-1">
+              <div className="space-y-3 rounded-md border p-3">
+                <p className="text-sm font-medium">
                   最新版本（v{versions[0].version_number}）
                 </p>
-                <p className="text-sm whitespace-pre-wrap">
-                  {(versions[0].content_json?.text as string) ||
-                    JSON.stringify(versions[0].content_json, null, 2)}
-                </p>
+                {structuredFields.length > 0 && (
+                  <dl className="grid gap-2 rounded-md border border-border/60 bg-muted/25 p-2.5 sm:grid-cols-2">
+                    {structuredFields.map((item) => (
+                      <div key={item.key} className="space-y-0.5">
+                        <dt className="text-xs font-medium text-muted-foreground">{item.label}</dt>
+                        <dd className="text-sm whitespace-pre-wrap break-words">{item.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {latestBodyText.trim() ? (
+                  <p className="text-sm whitespace-pre-wrap">{latestBodyText}</p>
+                ) : structuredFields.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">暂无正文内容</p>
+                ) : null}
               </div>
             )}
 
@@ -309,7 +368,9 @@ export function NoteDetailDialog({
               <div className="space-y-2">
                 <p className="text-sm font-medium">审批记录</p>
                 {approvals.map((a) => {
-                  const isMember = members.some((m) => m.user_id === a.reviewer_user_id);
+                  const reviewer = members.find((m) => m.user_id === a.reviewer_user_id);
+                  const reviewerName = reviewer?.display_name?.trim()
+                    || (reviewer ? `用户 #${a.reviewer_user_id}` : `#${a.reviewer_user_id}`);
                   return (
                     <div key={a.id} className="rounded-md border p-2 text-sm">
                       <div className="flex flex-wrap items-center justify-between gap-1">
@@ -323,7 +384,7 @@ export function NoteDetailDialog({
                           {a.action === "approved" ? "✓ 通过" : "✗ 退回"}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {isMember ? `用户 #${a.reviewer_user_id}` : `#${a.reviewer_user_id}`}
+                          {reviewerName}
                           {" · "}
                           {new Date(a.created_at).toLocaleString("zh-CN")}
                         </span>

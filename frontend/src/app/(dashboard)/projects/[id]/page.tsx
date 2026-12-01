@@ -4,6 +4,7 @@ import { useRef, useState, useCallback, FormEvent, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { useAuthStore, useProjectStore } from "@/stores";
 import {
+  getNote,
   getNoteVersions,
   getNoteApprovals,
   getNoteFiles,
@@ -170,6 +171,7 @@ export default function ProjectNotesPage() {
   const [attachmentUploadError, setAttachmentUploadError] = useState("");
   const [comment, setComment] = useState("");
   const detailRequestEpoch = useRef(0);
+  const handledQueryNoteKey = useRef<string | null>(null);
 
   // Error
   const [error, setError] = useState("");
@@ -186,6 +188,7 @@ export default function ProjectNotesPage() {
   useEffect(() => {
     contextEpoch.current += 1;
     detailRequestEpoch.current += 1;
+    handledQueryNoteKey.current = null;
     savingActive.current = false;
     formContext.current = null;
     draftReady.current = false;
@@ -520,7 +523,7 @@ export default function ProjectNotesPage() {
     }
   };
 
-  const showDetail = async (note: NoteItem) => {
+  const showDetail = useCallback(async (note: NoteItem) => {
     const requestEpoch = ++detailRequestEpoch.current;
     setDetailNote(note);
     setComment("");
@@ -547,7 +550,36 @@ export default function ProjectNotesPage() {
         }
       }
     }
-  };
+  }, [token]);
+
+  // 支持从资料页点击“关联笔记”携带 ?note_id= 直接打开对应笔记详情弹窗。
+  useEffect(() => {
+    if (!token || typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search || "").get("note_id")?.trim() || "";
+    if (!/^\d+$/.test(raw)) return;
+    const targetId = Number(raw);
+    const key = `${projectId}:${targetId}`;
+    if (handledQueryNoteKey.current === key) return;
+    const loaded = notes.find((item) => item.id === targetId);
+    if (loaded) {
+      handledQueryNoteKey.current = key;
+      void showDetail(loaded);
+      return;
+    }
+    if (typeof getNote !== "function") return;
+    handledQueryNoteKey.current = key;
+    const isCurrent = contextGuard();
+    getNote(token, targetId)
+      .then((note) => {
+        if (isCurrent() && note.project_id === projectId) {
+          void showDetail(note);
+        }
+      })
+      .catch(() => {
+        // 目标笔记不存在或无权访问时静默留在笔记列表，不打断正常浏览。
+      });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, projectId, notes, showDetail]);
 
   const handleDetailUploadAttachments = async (noteId: number, files: File[]) => {
     if (!token || !canWrite || files.length === 0 || uploadingAttachments) return;
@@ -689,6 +721,7 @@ export default function ProjectNotesPage() {
         approvals={approvals}
         attachments={attachments}
         members={members}
+        templates={templates}
         canReview={canReview}
         canWrite={canWrite}
         onUploadAttachments={handleDetailUploadAttachments}

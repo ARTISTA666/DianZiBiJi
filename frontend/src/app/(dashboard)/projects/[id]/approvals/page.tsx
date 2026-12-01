@@ -9,11 +9,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuthStore, useProjectStore } from "@/stores";
-import { getNoteVersions, type Note, type ProjectMember, type StoredFile } from "@/lib/api";
-import { getErrorMessage } from "@/lib/utils";
+import { getNoteVersions, type Note, type ProjectMember, type StoredFile, type Template } from "@/lib/api";
+import { formatFileSize, getErrorMessage } from "@/lib/utils";
 import { statusText } from "@/components/constants";
 import { useActionFeedback } from "@/hooks/use-action-feedback";
 import { ApprovalsListSkeleton } from "@/components/skeletons";
+import { FileDownloadButton } from "@/components/file-download-button";
 
 /** 卡片内预览最多展示字数，超出折叠。 */
 const PREVIEW_LIMIT = 300;
@@ -27,6 +28,7 @@ interface ApprovalCardProps {
   token: string;
   note: Note;
   members: ProjectMember[];
+  templates: Template[];
   comment: string;
   onCommentChange: (value: string) => void;
   onAction: (noteId: number, action: "approve" | "return") => void;
@@ -44,13 +46,15 @@ function FileApprovalCard({ file, comment, onCommentChange, onAction }: FileAppr
     <Card data-testid={`approval-file-${file.id}`} className="border-border/75 shadow-card hover:border-primary/40 transition-all">
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
+          <div className="min-w-0 flex-1 space-y-1">
             <CardTitle className="text-base flex items-center gap-2 font-semibold">
-              <FileCheck className="h-4 w-4 text-primary" />
-              {file.original_filename}
+              <FileCheck className="h-4 w-4 shrink-0 text-primary" />
+              <div className="min-w-0 flex-1">
+                <FileDownloadButton file={file} />
+              </div>
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              知识文档 · {file.mime_type || "未知格式"} · {file.file_size} bytes
+              知识文档 · {file.mime_type || "未知格式"} · {formatFileSize(file.file_size)}
             </p>
           </div>
           <Badge variant="secondary" className="shrink-0">待审核资料</Badge>
@@ -79,8 +83,9 @@ function FileApprovalCard({ file, comment, onCommentChange, onAction }: FileAppr
   );
 }
 
-function ApprovalCard({ token, note, members, comment, onCommentChange, onAction }: ApprovalCardProps) {
+function ApprovalCard({ token, note, members, templates, comment, onCommentChange, onAction }: ApprovalCardProps) {
   const [previewText, setPreviewText] = useState("");
+  const [fixedFields, setFixedFields] = useState<Record<string, string>>({});
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(true);
@@ -102,6 +107,7 @@ function ApprovalCard({ token, note, members, comment, onCommentChange, onAction
           || (latest.content_json?.content as string)
           || "";
         setPreviewText(text);
+        setFixedFields(latest.fixed_fields_json && typeof latest.fixed_fields_json === "object" ? latest.fixed_fields_json : {});
         setSubmittedAt(latest.created_at);
         setPreviewError("");
         setPreviewLoading(false);
@@ -115,6 +121,22 @@ function ApprovalCard({ token, note, members, comment, onCommentChange, onAction
   }, [token, note.id]);
 
   const submitter = members.find((m) => m.user_id === note.owner_user_id);
+  const matchedTemplate = note.template_id != null
+    ? templates.find((item) => item.id === note.template_id)
+    : undefined;
+  const structuredFields: Array<{ key: string; label: string; value: string }> = [];
+  const seenKeys = new Set<string>();
+  for (const field of matchedTemplate?.schema_json.fields ?? []) {
+    const raw = fixedFields[field.key];
+    const value = typeof raw === "string" ? raw.trim() : raw != null ? String(raw).trim() : "";
+    if (value) structuredFields.push({ key: field.key, label: field.label || field.key, value });
+    seenKeys.add(field.key);
+  }
+  for (const [key, raw] of Object.entries(fixedFields)) {
+    if (seenKeys.has(key)) continue;
+    const value = typeof raw === "string" ? raw.trim() : raw != null ? String(raw).trim() : "";
+    if (value) structuredFields.push({ key, label: key, value });
+  }
   const needCollapse = previewText.length > PREVIEW_LIMIT;
   const shownText = expanded || !needCollapse ? previewText : `${previewText.slice(0, PREVIEW_LIMIT)}…`;
 
@@ -143,6 +165,16 @@ function ApprovalCard({ token, note, members, comment, onCommentChange, onAction
         <div className="space-y-3">
           {previewLoading && <p className="text-xs text-muted-foreground">正在加载笔记内容...</p>}
           {previewError && <p className="rounded-lg bg-destructive/10 p-2.5 text-xs text-destructive">{previewError}</p>}
+          {structuredFields.length > 0 && (
+            <dl className="grid gap-2 rounded-lg border border-border/60 bg-muted/25 p-3 text-xs sm:grid-cols-2">
+              {structuredFields.map((item) => (
+                <div key={item.key} className="space-y-0.5">
+                  <dt className="font-medium text-muted-foreground">{item.label}</dt>
+                  <dd className="whitespace-pre-wrap break-words text-foreground">{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           {previewText && (
             <div className="rounded-lg border border-border/60 bg-muted/30 p-3.5 text-xs leading-relaxed">
               <p className="whitespace-pre-wrap break-words">{shownText}</p>
@@ -187,6 +219,7 @@ export default function ApprovalsPage() {
   const files = useProjectStore((s) => s.files);
   const filesComplete = useProjectStore((s) => s.filesComplete);
   const members = useProjectStore((s) => s.members);
+  const templates = useProjectStore((s) => s.templates);
   const loadBaseProjectData = useProjectStore((s) => s.loadBaseProjectData);
   const reviewFile = useProjectStore((s) => s.reviewFile);
   const [comment, setComment] = useState<Record<number, string>>({});
@@ -282,6 +315,7 @@ export default function ApprovalsPage() {
           token={token || ""}
           note={note}
           members={members}
+          templates={templates}
           comment={comment[note.id] || ""}
           onCommentChange={(value) => setComment((c) => ({ ...c, [note.id]: value }))}
           onAction={handleAction}

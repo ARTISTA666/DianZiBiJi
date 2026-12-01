@@ -677,3 +677,80 @@ test('R19: UploadSection preselects initialNoteId from note detail link without 
   tree = h.render(() => Component(props));
   assert.ok(find(tree, e => e.type === 'Select' && e.props.value === 'knowledge_document'));
 });
+
+test('R20: NoteDetailDialog renders structured template fields and reviewer display_name', () => {
+  globals(); const h = hooks();
+  const { NoteDetailDialog } = loadSource('app/(dashboard)/projects/[id]/note-detail-dialog.tsx', spec =>
+    spec === 'react' ? h.react : spec === '@/components/constants' ? { statusText: { approved: '已审核' } } :
+    spec === '@/lib/api' ? { fileDownloadUrl: id => `/files/${id}/download` } :
+    spec === '@/lib/knowledge-files' ? { NOTE_ATTACHMENT_ACCEPT: '.csv,.txt' } : baseMock(spec));
+  const tree = h.render(() => NoteDetailDialog({
+    open: true,
+    onOpenChange() {},
+    note: { id: 12, template_id: 6, title: '第3批高湿核验｜TH-03', experiment_type: '温湿度校准', experiment_date: '2026-11-18', status: 'approved', created_at: '', updated_at: '' },
+    projectId: 2,
+    comment: '',
+    onCommentChange() {},
+    onAction() {},
+    onEdit() {},
+    versions: [{
+      id: 1, note_id: 12, version_number: 1,
+      fixed_fields_json: { batch: 'RH75-C', conclusion: '示值偏高 +3.1 %RH', extra_note: '需复测' },
+      content_json: { text: '' },
+      created_by: 2, change_summary: null, is_locked: true, created_at: '2026-11-18T10:00:00Z',
+    }],
+    approvals: [{ id: 1, note_id: 12, version_id: 1, reviewer_user_id: 9, action: 'approved', comment: '确认异常', created_at: '2026-11-18T12:00:00Z' }],
+    attachments: [],
+    members: [{ id: 1, project_id: 2, user_id: 9, display_name: '陈审核员', project_role: 'reviewer', can_read: true, can_write: false, can_review: true, can_evaluate: false, can_manage: false, is_independent_reviewer: false }],
+    templates: [{ id: 6, name: '环境传感器多点校准记录', experiment_type: '温湿度校准', schema_json: { fields: [{ key: 'batch', label: '核验批次' }, { key: 'conclusion', label: '偏差与结论' }] } }],
+  }));
+  const serialized = JSON.stringify(tree);
+  assert.ok(serialized.includes('核验批次'));
+  assert.ok(serialized.includes('RH75-C'));
+  assert.ok(serialized.includes('偏差与结论'));
+  assert.ok(serialized.includes('示值偏高 +3.1 %RH'));
+  assert.ok(serialized.includes('extra_note'));
+  assert.ok(serialized.includes('陈审核员'));
+  assert.equal(serialized.includes('用户 #9'), false);
+  assert.equal(serialized.includes('{"text":""}'), false);
+});
+
+test('R21: getAllProjectNotes collects paginated notes, deduplicates, and aborts on context change', async () => {
+  globals();
+  const requests = [];
+  global.fetch = async url => {
+    requests.push(url);
+    const skip = Number(new URL(url).searchParams.get('skip') || 0);
+    const body = skip === 0
+      ? { items: [{ id: 1, title: 'N1' }, { id: 2, title: 'N2' }], total: 3, skip: 0, limit: 2 }
+      : { items: [{ id: 2, title: 'N2-dup' }, { id: 3, title: 'N3' }], total: 3, skip: 2, limit: 2 };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const api = loadApi({ getState: () => ({ clearAuth() {} }) });
+  const collected = await api.getAllProjectNotes('t', 2);
+  assert.deepEqual(collected.items.map(n => n.id), [1, 2, 3]);
+  assert.equal(collected.total, 3);
+  assert.equal(requests.length, 2);
+
+  let active = true;
+  await assert.rejects(
+    api.getAllProjectNotes('t', 2, () => { const cur = active; active = false; return cur; }),
+    { name: 'AbortError' },
+  );
+});
+
+test('R22: DataPage loads full project notes for linkage and links back to note detail', async () => {
+  const linkedFile = { ...image, id: 77, file_category: 'note_attachment', note_id: 15, original_filename: 'RH75.csv' };
+  const f = dataFixture([linkedFile], {
+    getAllProjectNotes: async () => ({
+      items: [{ id: 15, title: '第15条老笔记' }],
+      total: 15,
+    }),
+  });
+  f.render();
+  await tick();
+  const tree = f.render();
+  const link = find(tree, e => e.props?.href === '/projects/1?note_id=15');
+  assert.ok(link);
+  assert.ok(JSON.stringify(link).includes('第15条老笔记'));
+});

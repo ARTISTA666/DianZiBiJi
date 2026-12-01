@@ -195,9 +195,12 @@ export default function ProjectsPage() {
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <Layers className="h-5 w-5" />
           </div>
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">在研课题</p>
-            <p className="text-xl font-bold tracking-tight text-foreground">{activeCount}</p>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-muted-foreground">课题总数</p>
+            <p className="text-xl font-bold tracking-tight text-foreground">{projectTotal}</p>
+            {archivedCount > 0 && (
+              <p className="text-[11px] text-muted-foreground">含 {archivedCount} 个归档项目</p>
+            )}
           </div>
         </div>
 

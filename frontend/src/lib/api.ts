@@ -776,6 +776,28 @@ export function getProjectNotes(token: string, projectId: number, params: {
   return apiFetch<PaginatedResponse<Note>>(`/projects/${projectId}/notes${qs ? `?${qs}` : ""}`, token);
 }
 
+export function getNote(token: string, noteId: number) {
+  return apiFetch<Note>(`/notes/${noteId}`, token);
+}
+
+export async function getAllProjectNotes(token: string, projectId: number, isCurrent = () => true) {
+  const notes = new Map<number, Note>();
+  let skip = 0;
+  let total = 0;
+  let rangeEnd = Infinity;
+  while (skip < rangeEnd) {
+    if (!isCurrent()) throw new DOMException("项目或登录状态已变化", "AbortError");
+    const page = await getProjectNotes(token, projectId, { skip, limit: 200 });
+    if (!isCurrent()) throw new DOMException("项目或登录状态已变化", "AbortError");
+    total = page.total;
+    rangeEnd = Math.min(rangeEnd, total);
+    if (page.items.length === 0) break;
+    page.items.forEach((note) => { if (!notes.has(note.id)) notes.set(note.id, note); });
+    skip += Math.max(1, page.items.length);
+  }
+  return { items: [...notes.values()], total };
+}
+
 export function createNote(
   token: string,
   projectId: number,

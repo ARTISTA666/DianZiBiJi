@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Upload, CheckCircle, XCircle, Eye, Database, Archive } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,7 @@ import { ErrorBanner } from "@/components/shared/error-banner";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PagePagination } from "@/components/shared/page-pagination";
 import { useAuthStore, useProjectStore } from "@/stores";
-import type { OcrJobResult, StoredFile } from "@/lib/api";
+import { getAllProjectNotes, type Note, type OcrJobResult, type StoredFile } from "@/lib/api";
 import { getErrorMessage, formatFileSize } from "@/lib/utils";
 import { knowledgeSyncText } from "@/components/constants";
 import { useActionFeedback } from "@/hooks/use-action-feedback";
@@ -47,9 +48,11 @@ export default function DataPage() {
   const busy = useProjectStore((s) => s.busy);
   const loadDataTabData = useProjectStore((s) => s.loadDataTabData);
   const ocrRequestEpoch = useRef(0);
+  const notesRequestEpoch = useRef(0);
   const [error, setError] = useState("");
   const [currentPage, setCurrentPage] = useState(0);
   const [initialNoteId, setInitialNoteId] = useState("");
+  const [allProjectNotes, setAllProjectNotes] = useState<Note[]>([]);
   const feedback = useActionFeedback();
   const { confirm, ConfirmDialog } = useConfirmDialog();
   const membership = members.find((member) => member.user_id === user?.id);
@@ -64,10 +67,31 @@ export default function DataPage() {
   const canAccessOcr = canWrite || (canReview && (membership?.can_read === true || canManage));
   const page = Math.min(currentPage, Math.max(0, Math.ceil(files.length / 50) - 1));
   const visibleFiles = files.slice(page * 50, (page + 1) * 50);
+  const availableNotes = allProjectNotes.length > 0 ? allProjectNotes : notes;
 
   useEffect(() => {
     if (token) loadDataTabData(token, projectId);
   }, [token, projectId, loadDataTabData]);
+
+  // 拉取当前项目全部笔记供“关联笔记”下拉和标题解析使用，避免超过 10 条分页时老笔记截断。
+  useEffect(() => {
+    const requestEpoch = ++notesRequestEpoch.current;
+    setAllProjectNotes([]);
+    if (!token || typeof getAllProjectNotes !== "function") {
+      return () => { notesRequestEpoch.current += 1; };
+    }
+    const isCurrent = () => requestEpoch === notesRequestEpoch.current
+      && (typeof useAuthStore.getState !== "function" || useAuthStore.getState().token === token)
+      && useProjectStore.getState().selectedProjectId === projectId;
+    getAllProjectNotes(token, projectId, isCurrent)
+      .then((result) => {
+        if (isCurrent()) setAllProjectNotes(result.items);
+      })
+      .catch(() => {
+        // 静默回退到 store 中已加载的笔记列表，不阻塞资料页操作。
+      });
+    return () => { notesRequestEpoch.current += 1; };
+  }, [token, projectId, user?.id]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -253,7 +277,7 @@ export default function DataPage() {
             setError(msg);
             feedback.error(msg);
           }}
-          notes={notes}
+          notes={availableNotes}
           initialNoteId={initialNoteId}
         />
       )}
@@ -279,7 +303,13 @@ export default function DataPage() {
                   <p className="text-xs text-muted-foreground">{categoryText[f.file_category] || f.file_category} · {formatFileSize(f.file_size)}</p>
                   {f.note_id !== null && (
                     <p className="text-xs text-muted-foreground truncate">
-                      关联笔记：{notes.find((note) => note.id === f.note_id)?.title || `#${f.note_id}`}
+                      关联笔记：
+                      <Link
+                        href={`/projects/${projectId}?note_id=${f.note_id}`}
+                        className="hover:text-primary hover:underline"
+                      >
+                        {availableNotes.find((note) => note.id === f.note_id)?.title || `#${f.note_id}`}
+                      </Link>
                     </p>
                   )}
                   {(f.status === "rejected" || f.knowledge_sync_status === "failed") && f.knowledge_sync_message && (
